@@ -117,11 +117,66 @@ class AuraAudioEngine private constructor() {
      * Ensures global output mix session 0 is attached and active (for TikTok, browsers, etc.).
      */
     fun ensureGlobalSessionActive() {
+        verifyAndHealActiveSessions()
+    }
+
+    /**
+     * DSP Watchdog: verifies `dynamicsProcessing.enabled == true` and `hasControl() == true`
+     * (plus Virtualizer health when surround is active) across Global Session 0 and all tracked
+     * media sessions. If Android 15 / Funtouch OS silently revoked control, cleanly releases and
+     * re-attaches fresh DynamicsProcessing + Virtualizer handles so AirPods Pro 3 DSP never drops.
+     */
+    fun verifyAndHealActiveSessions() {
         synchronized(lock) {
-            val bundle = ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
-            if (bundle != null && !applyStateToSessionBundle(bundle)) {
-                sessionsById.remove(GLOBAL_OUTPUT_MIX_SESSION)?.let { releaseSessionEffectsSafely(it) }
-                ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)?.let { applyStateToSessionBundle(it) }
+            if (!sessionsById.containsKey(GLOBAL_OUTPUT_MIX_SESSION)) {
+                ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
+            }
+
+            val virtualizerExpected = activeProfile.virtualizerStrength > 0
+            val sessionsToHeal = mutableListOf<Int>()
+
+            for ((sessionId, bundle) in sessionsById) {
+                val dp = bundle.dynamicsProcessing
+                val virt = bundle.virtualizer
+
+                val dpEnabled = try {
+                    dp?.enabled == true
+                } catch (_: Exception) {
+                    false
+                }
+                val dpHasControl = try {
+                    dp?.hasControl() == true
+                } catch (_: Exception) {
+                    false
+                }
+                val virtEnabled = try {
+                    virt?.enabled == true
+                } catch (_: Exception) {
+                    false
+                }
+                val virtHasControl = try {
+                    virt?.hasControl() == true
+                } catch (_: Exception) {
+                    false
+                }
+
+                if (needsWatchdogReattach(
+                        dpExists = dp != null,
+                        dpEnabled = dpEnabled,
+                        dpHasControl = dpHasControl,
+                        virtualizerExpected = virtualizerExpected,
+                        virtualizerExists = virt != null,
+                        virtualizerEnabled = virtEnabled,
+                        virtualizerHasControl = virtHasControl
+                    )
+                ) {
+                    sessionsToHeal.add(sessionId)
+                }
+            }
+
+            for (sessionId in sessionsToHeal) {
+                sessionsById.remove(sessionId)?.let { releaseSessionEffectsSafely(it) }
+                ensureSessionLocked(sessionId)?.let { applyStateToSessionBundle(it) }
             }
         }
     }
@@ -391,6 +446,26 @@ class AuraAudioEngine private constructor() {
             return instance ?: synchronized(this) {
                 instance ?: AuraAudioEngine().also { instance = it }
             }
+        }
+
+        /**
+         * Pure, unit-testable watchdog health check deciding whether an audio session's DSP
+         * effects need clean release + re-attachment.
+         */
+        fun needsWatchdogReattach(
+            dpExists: Boolean,
+            dpEnabled: Boolean,
+            dpHasControl: Boolean,
+            virtualizerExpected: Boolean,
+            virtualizerExists: Boolean,
+            virtualizerEnabled: Boolean,
+            virtualizerHasControl: Boolean = true
+        ): Boolean {
+            if (!dpExists || !dpEnabled || !dpHasControl) return true
+            if (virtualizerExpected && virtualizerExists && (!virtualizerEnabled || !virtualizerHasControl)) {
+                return true
+            }
+            return false
         }
     }
 }

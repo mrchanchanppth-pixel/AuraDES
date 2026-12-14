@@ -30,4 +30,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.onAppResumed()
     }
+
+    override fun onPause() {
+        viewModel.onAppBackgrounded()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        viewModel.onAppBackgrounded()
+        super.onStop()
+    }
 }

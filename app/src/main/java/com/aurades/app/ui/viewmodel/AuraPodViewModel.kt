@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurades.app.BuildConfig
 import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.MicrophoneBoostEngine
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
@@ -48,6 +49,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private val safeVolumeController = SafeVolumeController.getInstance(application.applicationContext)
     private val auraAudioEngine = AuraAudioEngine.getInstance()
     private val speakerCleanerEngine = SpeakerCleanerEngine()
+    private val microphoneBoostEngine = MicrophoneBoostEngine(application.applicationContext)
     private val bluetoothMonitor = BluetoothDeviceMonitor.getInstance(application.applicationContext)
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
@@ -77,6 +79,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             bluetoothMonitor.state.collect { bt ->
                 val becameConnected = !lastRealBtConnected && bt.isConnected
+                val becameDisconnected = lastRealBtConnected && !bt.isConnected
                 lastRealBtConnected = bt.isConnected
 
                 _uiState.update { current ->
@@ -97,10 +100,16 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
 
+                if (becameDisconnected) {
+                    stopSidetoneAndRestoreBluetooth()
+                    stopSpeakerCleanerIfRunning()
+                }
+
                 if (becameConnected && _uiState.value.isLoaded) {
                     if (_uiState.value.autoConnect) {
                         applyCurrentDspTuning()
                     }
+                    auraAudioEngine.verifyAndHealActiveSessions()
                     safeVolumeController.enforceWithAbsoluteVolumeRetry()
                     if (_uiState.value.backgroundService) {
                         AuraAudioService.start(
@@ -212,7 +221,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     spatialVocalClarity = prefs.spatialVocalClarity,
                     micBoostMode = prefs.micBoostMode,
                     micGain = prefs.micGain,
-                    sidetoneEnabled = prefs.sidetoneEnabled,
+                    // Never auto-start Sidetone on cold launch so Bluetooth stays in AAC Stereo A2DP
+                    sidetoneEnabled = false,
                     autoConnect = prefs.autoConnect,
                     forceAacHd = prefs.forceAacHd,
                     backgroundService = prefs.backgroundService,
@@ -240,6 +250,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 limitPercent = prefs.safeVolumeLimit,
                 applyImmediately = false
             )
+            microphoneBoostEngine.updateConfig(prefs.micBoostMode, prefs.micGain)
             auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
             if (prefs.autoConnect || btSnap.isConnected) {
                 applyCurrentDspTuning()
@@ -341,12 +352,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     private fun cancelUtilityTimers() {
         val context = getApplication<Application>().applicationContext
+        stopSidetoneAndRestoreBluetooth()
         SleepTimerService.cancel(context)
         FocusSoundService.stop(context)
         speakerCleanerEngine.stop()
         speakerCleanJob?.cancel()
         _uiState.update {
             it.copy(
+                sidetoneEnabled = false,
                 sleepTimerPreset = SleepTimerPreset.OFF,
                 sleepTimerRemainingSeconds = 0,
                 sleepTimerPaused = false,
@@ -441,18 +454,44 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 micGain = mode.defaultGain
             )
         }
+        microphoneBoostEngine.updateConfig(mode, mode.defaultGain)
         persistMicStateDebounced(immediate = true)
     }
 
     fun setMicGain(gain: Int) {
         val clamped = gain.coerceIn(0, 100)
         _uiState.update { it.copy(micGain = clamped) }
+        microphoneBoostEngine.updateConfig(_uiState.value.micBoostMode, clamped)
         persistMicStateDebounced(immediate = false)
     }
 
     fun setSidetoneEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(sidetoneEnabled = enabled) }
-        persistMicStateDebounced(immediate = true)
+        if (!enabled) {
+            stopSidetoneAndRestoreBluetooth()
+            return
+        }
+
+        // Audio Conflict Guard: ensure Speaker Cleaner & Focus Sounds do not collide with live mic loop
+        stopSpeakerCleanerIfRunning()
+        FocusSoundService.pauseIfPlaying(getApplication<Application>().applicationContext)
+
+        val snap = _uiState.value
+        val started = microphoneBoostEngine.start(snap.micBoostMode, snap.micGain)
+        _uiState.update { it.copy(sidetoneEnabled = started) }
+    }
+
+    fun stopSidetoneAndRestoreBluetooth() {
+        val wasUiEnabled = _uiState.value.sidetoneEnabled
+        if (wasUiEnabled) {
+            _uiState.update { it.copy(sidetoneEnabled = false) }
+        }
+        if (wasUiEnabled || microphoneBoostEngine.isActive()) {
+            microphoneBoostEngine.stopAndRestoreBluetoothA2dp(reattachMusicDsp = true)
+        }
+    }
+
+    fun onAppBackgrounded() {
+        stopSidetoneAndRestoreBluetooth()
     }
 
     private fun persistMicStateDebounced(immediate: Boolean) {
@@ -463,7 +502,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             repository.saveMicState(
                 mode = snap.micBoostMode,
                 gain = snap.micGain,
-                sidetone = snap.sidetoneEnabled
+                sidetone = false
             )
         }
     }
@@ -520,6 +559,11 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun selectFocusSound(option: FocusSoundOption) {
         val context = getApplication<Application>().applicationContext
         val vol = _uiState.value.focusSoundVolume
+        if (option != FocusSoundOption.OFF) {
+            // Audio Conflict Guard: cleanly stop Sidetone & Speaker Cleaner before starting Focus Sounds
+            stopSidetoneAndRestoreBluetooth()
+            stopSpeakerCleanerIfRunning()
+        }
         _uiState.update {
             it.copy(
                 focusSound = option,
@@ -537,6 +581,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun toggleFocusSoundPreview() {
         val current = _uiState.value
         if (current.focusSound == FocusSoundOption.OFF) return
+        if (!current.focusSoundPlaying) {
+            stopSidetoneAndRestoreBluetooth()
+            stopSpeakerCleanerIfRunning()
+        }
         val context = getApplication<Application>().applicationContext
         FocusSoundService.togglePause(
             context = context,
@@ -580,6 +628,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             stopSpeakerCleanerIfRunning()
             return
         }
+
+        // Audio Conflict Guard: prevent Sidetone or Focus Sounds from colliding with 165 Hz pulse
+        stopSidetoneAndRestoreBluetooth()
+        FocusSoundService.pauseIfPlaying(getApplication<Application>().applicationContext)
 
         speakerCleanerEngine.stop()
         speakerCleanJob?.cancel()
@@ -630,6 +682,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        microphoneBoostEngine.destroy()
         speakerCleanerEngine.stop()
         super.onCleared()
     }
@@ -659,6 +712,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun setForceAacHd(enabled: Boolean) {
         _uiState.update { it.copy(forceAacHd = enabled) }
+        bluetoothMonitor.applyPreferredCodec(enabled)
         viewModelScope.launch { repository.setForceAacHd(enabled) }
     }
 
@@ -933,10 +987,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppResumed() {
         bluetoothMonitor.refresh()
-        safeVolumeController.enforceIfNeeded(bypassRoutingCheck = false)
+        safeVolumeController.enforceWithAbsoluteVolumeRetry()
         val snap = _uiState.value
         if (snap.isLoaded) {
-            auraAudioEngine.ensureGlobalSessionActive()
+            auraAudioEngine.verifyAndHealActiveSessions()
             if (snap.backgroundService && !AuraAudioService.isRunning) {
                 AuraAudioService.start(getApplication<Application>().applicationContext, snap.soundMode)
             }

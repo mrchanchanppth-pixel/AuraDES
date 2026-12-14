@@ -1,0 +1,308 @@
+package com.aurades.app
+
+import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.MicrophoneDspProcessor
+import com.aurades.app.data.AuraPodUiState
+import com.aurades.app.data.MicBoostMode
+import com.aurades.app.data.PersistedPrefs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class MicrophoneAndWatchdogTest {
+
+    @Test
+    fun micGainMapping_scalesSmoothlyFromZeroThroughUnityToBoost() {
+        assertEquals(0.0f, MicrophoneDspProcessor.gainLinearForPercent(-10), 0.001f)
+        assertEquals(0.0f, MicrophoneDspProcessor.gainLinearForPercent(0), 0.001f)
+        assertEquals(0.5f, MicrophoneDspProcessor.gainLinearForPercent(25), 0.001f)
+        assertEquals(1.0f, MicrophoneDspProcessor.gainLinearForPercent(50), 0.001f)
+        assertEquals(1.7f, MicrophoneDspProcessor.gainLinearForPercent(75), 0.001f)
+        assertEquals(2.4f, MicrophoneDspProcessor.gainLinearForPercent(100), 0.001f)
+        assertEquals(2.4f, MicrophoneDspProcessor.gainLinearForPercent(140), 0.001f)
+    }
+
+    @Test
+    fun normalMode_scalesVoiceCleanlyAndSoftClipsWithoutWraparound() {
+        val sampleRate = MicrophoneDspProcessor.DEFAULT_SAMPLE_RATE
+        val sampleCount = 4_800 // 300 ms so gain smoother fully settles
+
+        val zeroBuf = generateSinePcm(1000.0, 0.30, sampleRate, sampleCount)
+        val pZero = MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.NORMAL)
+            setGainPercent(0)
+        }
+        pZero.processInPlace(zeroBuf, zeroBuf.size)
+        assertTrue("0% gain should silence output", steadyStateRms(zeroBuf) < 5.0)
+
+        val unityBuf = generateSinePcm(1000.0, 0.30, sampleRate, sampleCount)
+        val pUnity = MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.NORMAL)
+            setGainPercent(50)
+        }
+        pUnity.processInPlace(unityBuf, unityBuf.size)
+        val rmsUnity = steadyStateRms(unityBuf)
+        assertTrue("50% gain should pass clear voice signal", rmsUnity > 4_000.0)
+
+        val boostBuf = generateSinePcm(1000.0, 0.30, sampleRate, sampleCount)
+        val pBoost = MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.NORMAL)
+            setGainPercent(100)
+        }
+        pBoost.processInPlace(boostBuf, boostBuf.size)
+        val rmsBoost = steadyStateRms(boostBuf)
+        assertTrue("100% gain ($rmsBoost) must boost louder than 50% ($rmsUnity)", rmsBoost > rmsUnity * 1.5)
+
+        // Overload safety: full-scale input at 100% gain stays soft-clipped with no wrap-around
+        val hotBuf = generateSinePcm(1000.0, 1.0, sampleRate, sampleCount)
+        val pHot = MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.NORMAL)
+            setGainPercent(100)
+        }
+        pHot.processInPlace(hotBuf, hotBuf.size)
+        val maxAbs = hotBuf.maxOf { abs(it.toInt()) }
+        assertTrue("Soft clipper must cap peak safely below Short.MAX_VALUE ($maxAbs)", maxAbs <= 32_150)
+    }
+
+    @Test
+    fun clearVoiceMode_applies100HzHighPassAndGentleSoftNoiseGate() {
+        val sampleRate = MicrophoneDspProcessor.DEFAULT_SAMPLE_RATE
+        val sampleCount = 4_800
+
+        // 50 Hz low-frequency rumble should be heavily attenuated relative to 1 kHz speech
+        val rumble50 = generateSinePcm(50.0, 0.35, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.CLEAR_VOICE)
+            setGainPercent(50)
+        }.processInPlace(rumble50, rumble50.size)
+
+        val speech1000 = generateSinePcm(1000.0, 0.35, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.CLEAR_VOICE)
+            setGainPercent(50)
+        }.processInPlace(speech1000, speech1000.size)
+
+        val rms50 = steadyStateRms(rumble50)
+        val rms1000 = steadyStateRms(speech1000)
+        assertTrue(
+            "100 Hz HPF + presence should make 1 kHz ($rms1000) much stronger than 50 Hz rumble ($rms50)",
+            rms1000 > rms50 * 2.0
+        )
+
+        // Soft noise gate should attenuate very quiet hum compared to NORMAL mode
+        val quietNormal = generateSinePcm(1000.0, 0.004, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.NORMAL)
+            setGainPercent(50)
+        }.processInPlace(quietNormal, quietNormal.size)
+
+        val quietClear = generateSinePcm(1000.0, 0.004, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.CLEAR_VOICE)
+            setGainPercent(50)
+        }.processInPlace(quietClear, quietClear.size)
+
+        val rmsQuietNormal = steadyStateRms(quietNormal)
+        val rmsQuietClear = steadyStateRms(quietClear)
+        assertTrue(
+            "Clear Voice soft gate ($rmsQuietClear) must attenuate quiet floor vs Normal ($rmsQuietNormal)",
+            rmsQuietClear < rmsQuietNormal * 0.45
+        )
+    }
+
+    @Test
+    fun outdoorEncMode_rejectsWindRumbleAndNoiseFloorMoreAggressivelyThanClearVoice() {
+        val sampleRate = MicrophoneDspProcessor.DEFAULT_SAMPLE_RATE
+        val sampleCount = 4_800
+
+        // 60 Hz wind/street rumble: 2-stage 150 Hz HPF must beat 1-stage 100 Hz HPF decisively
+        val windClear = generateSinePcm(60.0, 0.35, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.CLEAR_VOICE)
+            setGainPercent(50)
+        }.processInPlace(windClear, windClear.size)
+
+        val windOutdoor = generateSinePcm(60.0, 0.35, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.OUTDOOR_ENC)
+            setGainPercent(50)
+        }.processInPlace(windOutdoor, windOutdoor.size)
+
+        val rmsWindClear = steadyStateRms(windClear)
+        val rmsWindOutdoor = steadyStateRms(windOutdoor)
+        assertTrue(
+            "Outdoor ENC 150 Hz 2nd-order HPF ($rmsWindOutdoor) must cut 60 Hz wind far deeper than Clear Voice ($rmsWindClear)",
+            rmsWindOutdoor < rmsWindClear * 0.50
+        )
+
+        // Quiet outdoor ambient floor: tighter Outdoor ENC gate must beat Clear Voice gate
+        val floorClear = generateSinePcm(1000.0, 0.006, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.CLEAR_VOICE)
+            setGainPercent(50)
+        }.processInPlace(floorClear, floorClear.size)
+
+        val floorOutdoor = generateSinePcm(1000.0, 0.006, sampleRate, sampleCount)
+        MicrophoneDspProcessor(sampleRate).apply {
+            setMode(MicBoostMode.OUTDOOR_ENC)
+            setGainPercent(50)
+        }.processInPlace(floorOutdoor, floorOutdoor.size)
+
+        val rmsFloorClear = steadyStateRms(floorClear)
+        val rmsFloorOutdoor = steadyStateRms(floorOutdoor)
+        assertTrue(
+            "Outdoor ENC gate ($rmsFloorOutdoor) must attenuate quiet ambient noise deeper than Clear Voice ($rmsFloorClear)",
+            rmsFloorOutdoor < rmsFloorClear * 0.60
+        )
+    }
+
+    @Test
+    fun dspWatchdog_detectsRevokedControlAndDisabledEffectsWithoutLoopingOnUnsupportedVirtualizer() {
+        // Fully healthy session -> no reattach
+        assertFalse(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = true,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true,
+                virtualizerHasControl = true
+            )
+        )
+
+        // Healthy DP on OEM lacking Virtualizer hardware -> do NOT glitch-loop DP
+        assertFalse(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = true,
+                virtualizerExpected = true,
+                virtualizerExists = false,
+                virtualizerEnabled = false,
+                virtualizerHasControl = false
+            )
+        )
+
+        // Healthy Natural flat mode (Virtualizer intentionally disabled) -> no reattach
+        assertFalse(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = true,
+                virtualizerExpected = false,
+                virtualizerExists = true,
+                virtualizerEnabled = false,
+                virtualizerHasControl = true
+            )
+        )
+
+        // Missing DynamicsProcessing -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = false,
+                dpEnabled = false,
+                dpHasControl = false,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true
+            )
+        )
+
+        // OS silently disabled DynamicsProcessing -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = false,
+                dpHasControl = true,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true
+            )
+        )
+
+        // OS silently revoked DynamicsProcessing control -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = false,
+                virtualizerExpected = false,
+                virtualizerExists = false,
+                virtualizerEnabled = false
+            )
+        )
+
+        // OS silently disabled active Virtualizer -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = true,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = false,
+                virtualizerHasControl = true
+            )
+        )
+
+        // OS silently revoked Virtualizer control -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = true,
+                dpEnabled = true,
+                dpHasControl = true,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true,
+                virtualizerHasControl = false
+            )
+        )
+    }
+
+    @Test
+    fun sidetoneColdStartDefaults_alwaysDisabledToProtectBluetoothA2dp() {
+        assertFalse("UI state must default sidetone OFF", AuraPodUiState().sidetoneEnabled)
+        assertFalse("Persisted prefs must default sidetone OFF", PersistedPrefs().sidetoneEnabled)
+        assertEquals(MicBoostMode.NORMAL, MicBoostMode.fromId("normal"))
+        assertEquals(MicBoostMode.CLEAR_VOICE, MicBoostMode.fromId("clear_voice"))
+        assertEquals(MicBoostMode.OUTDOOR_ENC, MicBoostMode.fromId("outdoor_enc"))
+        assertEquals(50, MicBoostMode.NORMAL.defaultGain)
+        assertEquals(72, MicBoostMode.CLEAR_VOICE.defaultGain)
+        assertEquals(90, MicBoostMode.OUTDOOR_ENC.defaultGain)
+    }
+
+    private fun generateSinePcm(
+        freqHz: Double,
+        amplitude: Double,
+        sampleRateHz: Int,
+        count: Int
+    ): ShortArray {
+        val out = ShortArray(count)
+        val scale = Short.MAX_VALUE * amplitude
+        for (i in 0 until count) {
+            val sample = sin(2.0 * PI * freqHz * i / sampleRateHz) * scale
+            out[i] = sample.roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+        return out
+    }
+
+    private fun steadyStateRms(buffer: ShortArray): Double {
+        val start = buffer.size / 2
+        var sumSq = 0.0
+        val count = buffer.size - start
+        for (i in start until buffer.size) {
+            val v = buffer[i].toDouble()
+            sumSq += v * v
+        }
+        return sqrt(sumSq / count.coerceAtLeast(1))
+    }
+}

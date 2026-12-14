@@ -109,7 +109,7 @@ class AuraAudioService : Service() {
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!configs.isNullOrEmpty()) {
-                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+                AuraAudioEngine.getInstance().verifyAndHealActiveSessions()
             }
         }
     }
@@ -182,6 +182,7 @@ class AuraAudioService : Service() {
     override fun onDestroy() {
         isRunning = false
         routeReattachJob?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         unregisterAudioMonitors()
         serviceScope.cancel()
         super.onDestroy()
@@ -235,8 +236,10 @@ class AuraAudioService : Service() {
         routeReattachJob?.cancel()
         routeReattachJob = serviceScope.launch {
             delay(ROUTE_REATTACH_DEBOUNCE_MS)
-            AuraAudioEngine.getInstance().reattachAllSessions()
-            SafeVolumeController.getInstance(applicationContext).enforceIfNeeded(bypassRoutingCheck = false)
+            val engine = AuraAudioEngine.getInstance()
+            engine.reattachAllSessions()
+            engine.verifyAndHealActiveSessions()
+            SafeVolumeController.getInstance(applicationContext).enforceWithAbsoluteVolumeRetry()
         }
     }
 

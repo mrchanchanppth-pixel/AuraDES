@@ -101,6 +101,13 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
         viewModel.onRuntimePermissionsUpdated()
     }
 
+    // On-demand RECORD_AUDIO permission requested strictly when user toggles Sidetone ON
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.setSidetoneEnabled(granted)
+    }
+
     fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !askedNotificationPermission &&
@@ -366,11 +373,31 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         }
 
                         composable(AuraRoutes.TUNING_MIC_BOOST) {
+                            DisposableEffect(Unit) {
+                                onDispose { viewModel.stopSidetoneAndRestoreBluetooth() }
+                            }
                             MicrophoneBoostScreen(
                                 uiState = uiState,
-                                onBack = { navController.popBackStack() },
+                                onBack = {
+                                    viewModel.stopSidetoneAndRestoreBluetooth()
+                                    navController.popBackStack()
+                                },
                                 onSelectMicMode = viewModel::setMicBoostMode,
-                                onToggleSidetone = viewModel::setSidetoneEnabled,
+                                onToggleSidetone = { enabled ->
+                                    if (enabled) {
+                                        val hasRecordAudio = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasRecordAudio) {
+                                            viewModel.setSidetoneEnabled(true)
+                                        } else {
+                                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    } else {
+                                        viewModel.setSidetoneEnabled(false)
+                                    }
+                                },
                                 onMicGainChange = viewModel::setMicGain
                             )
                         }
@@ -463,7 +490,19 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     }
                                 },
                                 onToggleForceAacHd = viewModel::setForceAacHd,
-                                onToggleBackgroundService = viewModel::setBackgroundService,
+                                onToggleBackgroundService = { enabled ->
+                                    if (enabled) {
+                                        requestNotificationPermissionIfNeeded()
+                                        val powerManager =
+                                            context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                                        val alreadyIgnoring =
+                                            powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+                                        if (!alreadyIgnoring) {
+                                            requestIgnoreBatteryOptimizationsSafely(context)
+                                        }
+                                    }
+                                    viewModel.setBackgroundService(enabled)
+                                },
                                 onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
                                 onOpenHiddenUpdatePreview = viewModel::openForceUpdatePreview,
                                 onResetOnboarding = {

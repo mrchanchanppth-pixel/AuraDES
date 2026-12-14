@@ -177,6 +177,41 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
     }
 
     @Synchronized
+    fun stopMonitoring() {
+        mainHandler.removeCallbacksAndMessages(null)
+        if (isStarted) {
+            try {
+                appContext.unregisterReceiver(bluetoothReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered
+            }
+            try {
+                audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+            } catch (_: Exception) {
+                // Ignore
+            }
+            isStarted = false
+        }
+        val adapter = bluetoothManager?.adapter
+        a2dpProxy?.let { proxy ->
+            try {
+                adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
+            } catch (_: Exception) {
+                // Ignore
+            }
+            a2dpProxy = null
+        }
+        headsetProxy?.let { proxy ->
+            try {
+                adapter?.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
+            } catch (_: Exception) {
+                // Ignore
+            }
+            headsetProxy = null
+        }
+    }
+
+    @Synchronized
     fun onPermissionStatusChanged() {
         bindProfileProxiesIfPermitted()
         refresh()
@@ -294,6 +329,40 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
         if (!removed && _state.value.isConnected) {
             openBluetoothSettings(context)
+        }
+        refresh()
+    }
+
+    /**
+     * Safely attempts to request AAC HD (type 1) or SBC (type 0) A2DP codec preference on the
+     * active connected Bluetooth device via guarded reflection, then refreshes codec readout.
+     */
+    @SuppressLint("MissingPermission")
+    fun applyPreferredCodec(forceAacHd: Boolean) {
+        val proxy = a2dpProxy
+        val adapter = bluetoothManager?.adapter
+        val targetAddress = activeDeviceAddressInternal
+        if (proxy != null && adapter != null && targetAddress != null && hasBluetoothConnectPermission()) {
+            val device = collectConnectedBluetoothDevices().firstOrNull { it.address == targetAddress }
+            if (device != null) {
+                try {
+                    val codecConfigClass = Class.forName("android.bluetooth.BluetoothCodecConfig")
+                    val builderClass = Class.forName("android.bluetooth.BluetoothCodecConfig\$Builder")
+                    val builder = builderClass.getDeclaredConstructor().newInstance()
+                    val codecType = if (forceAacHd) 1 else 0 // 1 = AAC, 0 = SBC
+                    val codecPriority = 1_000_000 // CODEC_PRIORITY_HIGHEST
+                    builderClass.getMethod("setCodecType", Int::class.javaPrimitiveType).invoke(builder, codecType)
+                    builderClass.getMethod("setCodecPriority", Int::class.javaPrimitiveType).invoke(builder, codecPriority)
+                    val builtConfig = builderClass.getMethod("build").invoke(builder)
+                    proxy.javaClass.getMethod(
+                        "setCodecConfigPreference",
+                        BluetoothDevice::class.java,
+                        codecConfigClass
+                    ).invoke(proxy, device, builtConfig)
+                } catch (_: Throwable) {
+                    // Android 15 restricts setCodecConfigPreference for non-system apps; safe no-op
+                }
+            }
         }
         refresh()
     }

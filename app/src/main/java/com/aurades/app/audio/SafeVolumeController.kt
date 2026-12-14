@@ -176,6 +176,7 @@ class SafeVolumeController private constructor(context: Context) {
 
     @Synchronized
     private fun unregisterMonitoring() {
+        mainHandler.removeCallbacks(absoluteVolumeRecheck)
         if (!isMonitoringRegistered) return
         try {
             appContext.unregisterReceiver(volumeReceiver)

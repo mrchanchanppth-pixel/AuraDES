@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -76,6 +77,7 @@ class SpeakerCleanerEngine {
 
     private val trackLock = Any()
     private val isRunning = AtomicBoolean(false)
+    private val activeSessionToken = AtomicLong(0L)
 
     @Volatile
     private var activeTrack: AudioTrack? = null
@@ -85,6 +87,7 @@ class SpeakerCleanerEngine {
         onCompleted: () -> Unit
     ) {
         stop()
+        val sessionToken = activeSessionToken.incrementAndGet()
         isRunning.set(true)
 
         var completedNaturally = false
@@ -92,7 +95,7 @@ class SpeakerCleanerEngine {
             withContext(Dispatchers.IO) {
                 val track = createAudioTrack() ?: return@withContext
                 synchronized(trackLock) {
-                    if (!isRunning.get()) {
+                    if (!isRunning.get() || activeSessionToken.get() != sessionToken) {
                         releaseTrackSafely(track)
                         return@withContext
                     }
@@ -109,6 +112,7 @@ class SpeakerCleanerEngine {
                     while (
                         currentCoroutineContext().isActive &&
                         isRunning.get() &&
+                        activeSessionToken.get() == sessionToken &&
                         writtenSamples < SpeakerCleanerPcmGenerator.TOTAL_SAMPLES
                     ) {
                         val count = SpeakerCleanerPcmGenerator.fillChunk(
@@ -138,6 +142,7 @@ class SpeakerCleanerEngine {
                     if (
                         currentCoroutineContext().isActive &&
                         isRunning.get() &&
+                        activeSessionToken.get() == sessionToken &&
                         writtenSamples >= SpeakerCleanerPcmGenerator.TOTAL_SAMPLES
                     ) {
                         // Allow the final buffered samples (including the 50 ms fade-out) to drain cleanly
@@ -145,6 +150,7 @@ class SpeakerCleanerEngine {
                         while (
                             currentCoroutineContext().isActive &&
                             isRunning.get() &&
+                            activeSessionToken.get() == sessionToken &&
                             waitedMs < DRAIN_TIMEOUT_MS
                         ) {
                             val head = try {
@@ -156,20 +162,29 @@ class SpeakerCleanerEngine {
                             delay(25L)
                             waitedMs += 25L
                         }
-                        if (currentCoroutineContext().isActive && isRunning.get()) {
+                        if (currentCoroutineContext().isActive &&
+                            isRunning.get() &&
+                            activeSessionToken.get() == sessionToken
+                        ) {
                             completedNaturally = true
                         }
                     }
                 } finally {
-                    releaseActiveTrack()
+                    if (activeSessionToken.get() == sessionToken) {
+                        releaseActiveTrack()
+                    }
                 }
             }
         } catch (ce: CancellationException) {
-            releaseActiveTrack()
+            if (activeSessionToken.get() == sessionToken) {
+                releaseActiveTrack()
+            }
             throw ce
         } finally {
-            isRunning.set(false)
-            releaseActiveTrack()
+            if (activeSessionToken.get() == sessionToken) {
+                isRunning.set(false)
+                releaseActiveTrack()
+            }
         }
 
         if (completedNaturally) {
@@ -178,6 +193,7 @@ class SpeakerCleanerEngine {
     }
 
     fun stop() {
+        activeSessionToken.incrementAndGet()
         isRunning.set(false)
         releaseActiveTrack()
     }
