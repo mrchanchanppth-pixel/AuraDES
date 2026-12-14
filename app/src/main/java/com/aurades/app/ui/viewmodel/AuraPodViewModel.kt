@@ -271,6 +271,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyImmediately = false
             )
             microphoneBoostEngine.updateConfig(prefs.micBoostMode, prefs.micGain)
+            val appCtx = getApplication<Application>().applicationContext
+            auraAudioEngine.setDumpDiscoveryEnabled(
+                DumpSessionDiscoverer.isDumpPermissionGranted(appCtx)
+            )
             auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
             if (prefs.autoConnect || btSnap.isConnected) {
                 applyCurrentDspTuning()
@@ -750,10 +754,11 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
             val ctx = getApplication<Application>().applicationContext
-            auraAudioEngine.verifyAndHealActiveSessions()
-
             val adbCmd = DumpSessionDiscoverer.buildAdbGrantCommand(ctx.packageName)
             val dumpGranted = DumpSessionDiscoverer.isDumpPermissionGranted(ctx)
+            auraAudioEngine.setDumpDiscoveryEnabled(dumpGranted)
+            auraAudioEngine.verifyAndHealActiveSessions()
+
             val dumpResult = if (dumpGranted) {
                 DumpSessionDiscoverer.discoverActiveSessions(ctx).also { result ->
                     auraAudioEngine.syncDumpDiscoveredSessions(result.sessions)

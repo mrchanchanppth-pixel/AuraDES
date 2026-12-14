@@ -123,7 +123,7 @@ fun AudioDiagnosticsScreen(
                 // 1. Global Session 0 (DynamicsProcessing)
                 DiagnosticHealthRow(
                     title = "Global Session 0 (DynamicsProcessing)",
-                    healthy = snapshot.globalSession0.isDynamicsProcessingHealthy,
+                    healthy = snapshot.globalSession0.isHealthy,
                     summary = snapshot.globalSession0.summaryText
                 )
 

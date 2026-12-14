@@ -1,5 +1,6 @@
 package com.aurades.app.audio
 
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -131,7 +132,25 @@ class AuraAudioEngine private constructor() {
     private var lastGlobalDpError: String? = null
 
     @Volatile
-    private var lastVirtualizerError: String? = null
+    private var globalSession0OemBlocked: Boolean = false
+
+    @Volatile
+    private var globalSession0BypassLogged: Boolean = false
+
+    @Volatile
+    private var dumpDiscoveryEnabled: Boolean = false
+
+    @Volatile
+    private var virtualizerHalUnsupported: Boolean = false
+
+    @Volatile
+    private var virtualizerHalChecked: Boolean = false
+
+    @Volatile
+    private var virtualizerHalNoticeLogged: Boolean = false
+
+    @Volatile
+    private var lastActiveVirtualizerError: String? = null
 
     @Volatile
     private var lastLoggedMode: SoundMode? = null
@@ -140,9 +159,27 @@ class AuraAudioEngine private constructor() {
     val stereoBalanceFlow: StateFlow<Float> = _stereoBalanceFlow.asStateFlow()
 
     /**
-     * Applies Stage 2 Stereo Balance across Global Session `0` and all attached media sessions
-     * simultaneously without disturbing active 10-band EQ, 3-band MBC, Output Limiter, or Virtualizer.
-     * Range: -1.0f (Full Left) .. 0.0f (Center) .. +1.0f (Full Right).
+     * Informs the engine whether `android.permission.DUMP` per-app session discovery is granted.
+     * When granted and `session=0` is OEM-blocked (`Error: -3`), `session=0` is cleanly marked as
+     * bypassed so the engine stops retrying it and keeps the Diagnostic Terminal free of spam.
+     */
+    fun setDumpDiscoveryEnabled(enabled: Boolean) {
+        synchronized(lifecycleLock) {
+            dumpDiscoveryEnabled = enabled
+            if (enabled && globalSession0OemBlocked && !globalSession0BypassLogged) {
+                globalSession0BypassLogged = true
+                AuraDiagnosticsLog.ok(
+                    "DSP",
+                    "Global Session 0 bypassed (OEM blocked) — using DUMP per-app sessions"
+                )
+            }
+        }
+    }
+
+    /**
+     * Applies Stage 2 Stereo Balance across Global Session `0` (if supported) and all attached
+     * media sessions simultaneously without disturbing active 10-band EQ, 3-band MBC, Output Limiter,
+     * or Virtualizer. Range: -1.0f (Full Left) .. 0.0f (Center) .. +1.0f (Full Right).
      */
     fun setStereoBalance(balance: Float) {
         val clamped = balance.coerceIn(-1f, 1f)
@@ -151,7 +188,7 @@ class AuraAudioEngine private constructor() {
         synchronized(lifecycleLock) {
             normalizedBalance = clean
             _stereoBalanceFlow.value = clean
-            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
+            ensureGlobalSessionIfAllowedLocked()
             applyStateToAllSessionsLocked()
         }
     }
@@ -179,7 +216,7 @@ class AuraAudioEngine private constructor() {
             val modeChanged = lastLoggedMode != soundMode
             lastLoggedMode = soundMode
             activeProfile = resolved
-            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
+            ensureGlobalSessionIfAllowedLocked()
             applyStateToAllSessionsLocked()
             if (modeChanged) {
                 AuraDiagnosticsLog.info(
@@ -214,7 +251,10 @@ class AuraAudioEngine private constructor() {
     ): Boolean {
         if (audioSessionId < 0) return false
         synchronized(lifecycleLock) {
-            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
+            ensureGlobalSessionIfAllowedLocked()
+            if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION && shouldSkipGlobalSession0Locked()) {
+                return false
+            }
             val holder = ensureSessionLocked(audioSessionId, packageName = packageName, source = source)
             if (holder != null) {
                 applyStateToHolder(holder)
@@ -232,7 +272,8 @@ class AuraAudioEngine private constructor() {
      */
     fun syncDumpDiscoveredSessions(discovered: List<DiscoveredAudioSession>) {
         synchronized(lifecycleLock) {
-            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
+            dumpDiscoveryEnabled = true
+            ensureGlobalSessionIfAllowedLocked()
 
             val discoveredIds = discovered.mapTo(HashSet()) { it.sessionId }
 
@@ -316,14 +357,15 @@ class AuraAudioEngine private constructor() {
     }
 
     private fun verifyAndHealActiveSessionsLocked() {
-        if (!sessionsRegistry.contains(GLOBAL_OUTPUT_MIX_SESSION)) {
-            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
-        }
+        ensureGlobalSessionIfAllowedLocked()
 
         val virtualizerExpected = activeProfile.virtualizerStrength > 0
         val sessionsToHeal = mutableListOf<Triple<Int, String?, SessionSource>>()
 
         for ((sessionId, holder) in sessionsRegistry.entriesSnapshot()) {
+            if (sessionId == GLOBAL_OUTPUT_MIX_SESSION && shouldSkipGlobalSession0Locked()) {
+                continue
+            }
             val dp = holder.dynamicsProcessing
             val virt = holder.virtualizer
             val eq = holder.fallbackEqualizer
@@ -367,14 +409,19 @@ class AuraAudioEngine private constructor() {
     fun reattachAllSessions() {
         synchronized(lifecycleLock) {
             val previousMeta = LinkedHashMap<Int, Pair<String?, SessionSource>>()
-            previousMeta[GLOBAL_OUTPUT_MIX_SESSION] = null to SessionSource.GLOBAL_MIX
+            if (!shouldSkipGlobalSession0Locked()) {
+                previousMeta[GLOBAL_OUTPUT_MIX_SESSION] = null to SessionSource.GLOBAL_MIX
+            }
             for ((sessionId, holder) in sessionsRegistry.entriesSnapshot()) {
+                if (sessionId == GLOBAL_OUTPUT_MIX_SESSION && shouldSkipGlobalSession0Locked()) continue
                 previousMeta[sessionId] = holder.packageName to holder.source
             }
             for (holder in sessionsRegistry.clearAndDrain()) {
                 releaseHolderSafely(holder)
             }
-            AuraDiagnosticsLog.info("DSP", "Re-attaching ${previousMeta.size} session(s) for audio route")
+            if (previousMeta.isNotEmpty()) {
+                AuraDiagnosticsLog.info("DSP", "Re-attaching ${previousMeta.size} session(s) for audio route")
+            }
             for ((sessionId, meta) in previousMeta) {
                 ensureSessionLocked(sessionId, packageName = meta.first, source = meta.second)
             }
@@ -401,9 +448,14 @@ class AuraAudioEngine private constructor() {
      */
     fun collectDiagnostics(): Triple<GlobalSession0Diagnostic, List<TrackedSessionDiagnostic>, VirtualizerDiagnostic> {
         synchronized(lifecycleLock) {
+            checkVirtualizerHalDescriptorLocked()
+
+            val entries = sessionsRegistry.entriesSnapshot()
             val globalHolder = sessionsRegistry.get(GLOBAL_OUTPUT_MIX_SESSION)
             val globalDp = globalHolder?.dynamicsProcessing
             val globalEq = globalHolder?.fallbackEqualizer
+            val bypassedByDump = globalSession0OemBlocked && dumpDiscoveryEnabled && globalHolder == null
+
             val globalDiag = GlobalSession0Diagnostic(
                 initialized = globalDp != null,
                 enabled = safeAudioFxFlag { globalDp?.enabled == true },
@@ -412,10 +464,11 @@ class AuraAudioEngine private constructor() {
                 fallbackHealthy = globalEq != null &&
                     safeAudioFxFlag { globalEq.enabled } &&
                     safeAudioFxFlag { globalEq.hasControl() },
+                bypassedByDump = bypassedByDump,
                 lastError = lastGlobalDpError
             )
 
-            val trackedList = sessionsRegistry.entriesSnapshot()
+            val trackedList = entries
                 .sortedBy { it.first }
                 .map { (sessionId, holder) ->
                     val healthy = if (holder.dynamicsProcessing != null) {
@@ -436,21 +489,83 @@ class AuraAudioEngine private constructor() {
                     )
                 }
 
-            val anyVirt = sessionsRegistry.entriesSnapshot()
-                .mapNotNull { it.second.virtualizer }
-                .firstOrNull()
+            // Evaluate 3D Virtualizer strictly on real attached player sessions (e.g., Session 9369 / Spotify)
+            // rather than letting blocked session=0 poison the status card.
+            val playerHolders = entries.filter { it.first > GLOBAL_OUTPUT_MIX_SESSION }.map { it.second }
+            val inspectedHolders = when {
+                playerHolders.isNotEmpty() -> playerHolders
+                globalHolder != null -> listOf(globalHolder)
+                else -> emptyList()
+            }
+            val enabledVirtCount = inspectedHolders.count { holder ->
+                val v = holder.virtualizer
+                v != null && safeAudioFxFlag { v.enabled }
+            }
+            val anyVirtAttached = inspectedHolders.any { it.virtualizer != null }
+            val supportedByHal = anyVirtAttached || !virtualizerHalUnsupported
             val expectedVirt = activeProfile.virtualizerStrength > 0
-            val virtSupported = anyVirt != null && safeAudioFxFlag { anyVirt.strengthSupported }
-            val virtEnabled = anyVirt != null && safeAudioFxFlag { anyVirt.enabled }
+
             val virtDiag = VirtualizerDiagnostic(
-                supported = virtSupported || (anyVirt != null && lastVirtualizerError == null),
-                enabled = virtEnabled,
+                activeSessionCount = enabledVirtCount,
+                attachedPlayerSessionCount = playerHolders.size,
+                supportedByHal = supportedByHal,
+                enabled = enabledVirtCount > 0,
                 strength = activeProfile.virtualizerStrength,
                 expectedActive = expectedVirt,
-                lastError = lastVirtualizerError
+                lastError = if (enabledVirtCount > 0 || !supportedByHal) null else lastActiveVirtualizerError
             )
 
             return Triple(globalDiag, trackedList, virtDiag)
+        }
+    }
+
+    private fun shouldSkipGlobalSession0Locked(): Boolean {
+        if (!globalSession0OemBlocked) return false
+        val hasActivePlayers = sessionsRegistry.sessionIdsSnapshot().any { it > GLOBAL_OUTPUT_MIX_SESSION }
+        return shouldSkipGlobalSession0Attach(
+            globalSession0OemBlocked = globalSession0OemBlocked,
+            dumpDiscoveryEnabled = dumpDiscoveryEnabled,
+            hasActiveNonGlobalSessions = hasActivePlayers
+        )
+    }
+
+    private fun ensureGlobalSessionIfAllowedLocked() {
+        if (sessionsRegistry.contains(GLOBAL_OUTPUT_MIX_SESSION)) return
+        // Once Global Session 0 is proven OEM-blocked (Error: -3), stop retrying it every tick
+        if (globalSession0OemBlocked) {
+            if (dumpDiscoveryEnabled && !globalSession0BypassLogged) {
+                globalSession0BypassLogged = true
+                AuraDiagnosticsLog.ok(
+                    "DSP",
+                    "Global Session 0 bypassed (OEM blocked) — using DUMP per-app sessions"
+                )
+            }
+            return
+        }
+        ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION, packageName = null, source = SessionSource.GLOBAL_MIX)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkVirtualizerHalDescriptorLocked() {
+        if (virtualizerHalChecked) return
+        virtualizerHalChecked = true
+        try {
+            val descriptors = AudioEffect.queryEffects()
+            if (!descriptors.isNullOrEmpty()) {
+                val hasVirtualizerUuid = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_VIRTUALIZER }
+                if (!hasVirtualizerUuid) {
+                    virtualizerHalUnsupported = true
+                    if (!virtualizerHalNoticeLogged) {
+                        virtualizerHalNoticeLogged = true
+                        AuraDiagnosticsLog.info(
+                            "VIRT",
+                            "Virtualizer UUID absent in device HAL — using AirPods Pro 3 EQ Spatial Curve"
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Leave virtualizerHalUnsupported=false so active sessions can still attempt attachment
         }
     }
 
@@ -466,12 +581,41 @@ class AuraAudioEngine private constructor() {
             sessionsRegistry.removeForReattach(audioSessionId)
         }
 
-        val (virt, virtErr) = createVirtualizerWithPriority(audioSessionId)
-        if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) {
-            lastVirtualizerError = virtErr
+        val isGlobal = audioSessionId == GLOBAL_OUTPUT_MIX_SESSION
+        if (isGlobal && globalSession0OemBlocked) {
+            return null
         }
 
-        val (dp, dpCreateErr) = createDynamicsProcessingWithPriority(audioSessionId)
+        checkVirtualizerHalDescriptorLocked()
+
+        val (virt, virtErr) = if (virtualizerHalUnsupported) {
+            null to null
+        } else {
+            createVirtualizerWithPriority(audioSessionId, logOnFailure = false)
+        }
+        if (!isGlobal) {
+            if (virt != null) {
+                virtualizerHalUnsupported = false
+                lastActiveVirtualizerError = null
+            } else if (virtErr != null) {
+                if (isOemBlockedGlobalSessionError(virtErr)) {
+                    virtualizerHalUnsupported = true
+                    lastActiveVirtualizerError = null
+                    if (!virtualizerHalNoticeLogged) {
+                        virtualizerHalNoticeLogged = true
+                        AuraDiagnosticsLog.info(
+                            "VIRT",
+                            "Virtualizer unsupported by device HAL — using EQ Spatial Curve"
+                        )
+                    }
+                } else {
+                    lastActiveVirtualizerError = virtErr
+                    AuraDiagnosticsLog.warn("VIRT", "Virtualizer(s=$audioSessionId) unavailable: $virtErr")
+                }
+            }
+        }
+
+        val (dp, dpCreateErr) = createDynamicsProcessingWithPriority(audioSessionId, logOnFailure = !isGlobal)
         var dpApplyErr: String? = dpCreateErr
         val dpApplied = if (dp != null) {
             val (ok, err) = applyDynamicsProcessing(dp, activeProfile, normalizedBalance)
@@ -491,10 +635,11 @@ class AuraAudioEngine private constructor() {
         )
 
         val holder = if (!useFallback) {
-            if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) {
+            if (isGlobal) {
                 lastGlobalDpError = null
+                globalSession0OemBlocked = false
             }
-            virt?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) }
+            virt?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, recordActiveDiag = !isGlobal) }
             AuraDiagnosticsLog.ok(
                 "DSP",
                 "Attached DynamicsProcessing(session=$audioSessionId, ${packageName ?: source.label}, enabled=$dpEnabled, hasControl=$dpHasControl)"
@@ -513,30 +658,42 @@ class AuraAudioEngine private constructor() {
                 !dpHasControl -> "hasControl=false (blocked by OEM/Android 15)"
                 else -> "apply failed"
             }
-            if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) {
+            if (isGlobal) {
                 lastGlobalDpError = failureReason
             }
-            AuraDiagnosticsLog.warn(
-                "DSP",
-                "DP(session=$audioSessionId) unavailable ($failureReason) -> engaging Equalizer+BassBoost fallback"
-            )
             dp?.let { releaseDynamicsProcessingSafely(it) }
 
-            val fallbackEq = createEqualizerWithPriority(audioSessionId)
-            val fallbackBass = createBassBoostWithPriority(audioSessionId)
+            val fallbackEq = createEqualizerWithPriority(audioSessionId, logOnFailure = !isGlobal)
+            val fallbackBass = createBassBoostWithPriority(audioSessionId, logOnFailure = !isGlobal)
             val eqOk = fallbackEq?.let { applyFallbackEqualizer(it, activeProfile) } == true
             fallbackBass?.let { applyFallbackBassBoost(it, activeProfile) }
-            virt?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) }
+            virt?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, recordActiveDiag = !isGlobal) }
 
             if (eqOk || fallbackBass != null) {
                 AuraDiagnosticsLog.info(
                     "DSP",
                     "Fallback active on session=$audioSessionId (EQ=$eqOk, BassBoost=${fallbackBass != null}, Virt=${virt != null})"
                 )
+            } else if (isGlobal && isOemBlockedGlobalSessionError(failureReason)) {
+                globalSession0OemBlocked = true
+                if (dumpDiscoveryEnabled) {
+                    if (!globalSession0BypassLogged) {
+                        globalSession0BypassLogged = true
+                        AuraDiagnosticsLog.ok(
+                            "DSP",
+                            "Global Session 0 bypassed (OEM blocked: $failureReason) — using DUMP per-app sessions"
+                        )
+                    }
+                } else {
+                    AuraDiagnosticsLog.warn(
+                        "DSP",
+                        "Global Session 0 blocked by OEM ($failureReason) — grant DUMP for YouTube/TikTok/Telegram"
+                    )
+                }
             } else {
                 AuraDiagnosticsLog.error(
                     "DSP",
-                    "Both DynamicsProcessing & Fallback EQ failed on session=$audioSessionId"
+                    "Both DynamicsProcessing & Fallback EQ failed on session=$audioSessionId ($failureReason)"
                 )
             }
 
@@ -594,38 +751,51 @@ class AuraAudioEngine private constructor() {
             holder.fallbackBassBoost?.let { applyFallbackBassBoost(it, activeProfile) }
             eqOk
         }
-        holder.virtualizer?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, isGlobal) }
+        holder.virtualizer?.let { applyVirtualizer(it, activeProfile.virtualizerStrength, recordActiveDiag = !isGlobal) }
         return primaryOk
     }
 
-    private fun createDynamicsProcessingWithPriority(audioSessionId: Int): Pair<DynamicsProcessing?, String?> {
+    private fun createDynamicsProcessingWithPriority(
+        audioSessionId: Int,
+        logOnFailure: Boolean = true
+    ): Pair<DynamicsProcessing?, String?> {
         val config = buildSharedConfig(activeProfile)
-        return createWithPriorityFallback("DynamicsProcessing(s=$audioSessionId)") { priority ->
+        return createWithPriorityFallback("DynamicsProcessing(s=$audioSessionId)", logOnFailure) { priority ->
             DynamicsProcessing(priority, audioSessionId, config)
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun createVirtualizerWithPriority(audioSessionId: Int): Pair<Virtualizer?, String?> {
-        return createWithPriorityFallback("Virtualizer(s=$audioSessionId)") { priority ->
+    private fun createVirtualizerWithPriority(
+        audioSessionId: Int,
+        logOnFailure: Boolean = true
+    ): Pair<Virtualizer?, String?> {
+        return createWithPriorityFallback("Virtualizer(s=$audioSessionId)", logOnFailure) { priority ->
             Virtualizer(priority, audioSessionId)
         }
     }
 
-    private fun createEqualizerWithPriority(audioSessionId: Int): Equalizer? {
-        return createWithPriorityFallback("Equalizer(s=$audioSessionId)") { priority ->
+    private fun createEqualizerWithPriority(
+        audioSessionId: Int,
+        logOnFailure: Boolean = true
+    ): Equalizer? {
+        return createWithPriorityFallback("Equalizer(s=$audioSessionId)", logOnFailure) { priority ->
             Equalizer(priority, audioSessionId)
         }.first
     }
 
-    private fun createBassBoostWithPriority(audioSessionId: Int): BassBoost? {
-        return createWithPriorityFallback("BassBoost(s=$audioSessionId)") { priority ->
+    private fun createBassBoostWithPriority(
+        audioSessionId: Int,
+        logOnFailure: Boolean = true
+    ): BassBoost? {
+        return createWithPriorityFallback("BassBoost(s=$audioSessionId)", logOnFailure) { priority ->
             BassBoost(priority, audioSessionId)
         }.first
     }
 
     private inline fun <T> createWithPriorityFallback(
         label: String,
+        logOnFailure: Boolean,
         factory: (priority: Int) -> T
     ): Pair<T?, String?> {
         var lastError: String? = null
@@ -636,13 +806,17 @@ class AuraAudioEngine private constructor() {
                 lastError = "${e.javaClass.simpleName}: ${e.message ?: "invalid arg"}"
             } catch (e: RuntimeException) {
                 lastError = "${e.javaClass.simpleName}: ${e.message ?: "runtime error"}"
+                // Error: -3 (INVALID_OPERATION / OEM blocked) will not change at lower priorities
+                if (isOemBlockedGlobalSessionError(lastError)) break
             } catch (e: UnsupportedOperationException) {
                 val msg = "${e.javaClass.simpleName}: ${e.message ?: "unsupported"}"
-                AuraDiagnosticsLog.warn("FX", "$label unsupported: $msg")
+                if (logOnFailure) {
+                    AuraDiagnosticsLog.warn("FX", "$label unsupported: $msg")
+                }
                 return null to msg
             }
         }
-        if (lastError != null) {
+        if (logOnFailure && lastError != null) {
             AuraDiagnosticsLog.error("FX", "$label failed: $lastError")
         }
         return null to lastError
@@ -760,7 +934,7 @@ class AuraAudioEngine private constructor() {
     }
 
     @Suppress("DEPRECATION")
-    private fun applyVirtualizer(virtualizer: Virtualizer, strength: Int, recordGlobalDiag: Boolean) {
+    private fun applyVirtualizer(virtualizer: Virtualizer, strength: Int, recordActiveDiag: Boolean) {
         try {
             val clamped = strength.coerceIn(0, AuraDspTuning.MAX_VIRTUALIZER_STRENGTH)
             if (clamped <= 0) {
@@ -774,17 +948,18 @@ class AuraAudioEngine private constructor() {
                     virtualizer.enabled = true
                 }
             }
-            if (recordGlobalDiag) {
-                lastVirtualizerError = null
+            if (recordActiveDiag) {
+                lastActiveVirtualizerError = null
             }
         } catch (e: RuntimeException) {
-            if (recordGlobalDiag) {
-                lastVirtualizerError = "${e.javaClass.simpleName}: ${e.message ?: "Virtualizer error"}"
+            if (recordActiveDiag) {
+                lastActiveVirtualizerError = "${e.javaClass.simpleName}: ${e.message ?: "Virtualizer error"}"
             }
             AuraDiagnosticsLog.warn("VIRT", "Virtualizer apply error: ${e.javaClass.simpleName}")
         } catch (e: UnsupportedOperationException) {
-            if (recordGlobalDiag) {
-                lastVirtualizerError = "${e.javaClass.simpleName}: ${e.message ?: "unsupported"}"
+            if (recordActiveDiag) {
+                virtualizerHalUnsupported = true
+                lastActiveVirtualizerError = null
             }
         }
     }
@@ -929,6 +1104,30 @@ class AuraAudioEngine private constructor() {
             dpHasControl: Boolean
         ): Boolean {
             return !dpCreated || !dpApplySucceeded || !dpEnabled || !dpHasControl
+        }
+
+        /**
+         * Detects OEM Audio HAL rejection errors (e.g., `Error: -3` / `ERROR_INVALID_OPERATION` /
+         * `Cannot initialize effect engine`) on Android 15 so blocked `session=0` retries stop cleanly.
+         */
+        fun isOemBlockedGlobalSessionError(errorMessage: String?): Boolean {
+            if (errorMessage.isNullOrBlank()) return false
+            return errorMessage.contains("Error: -3", ignoreCase = true) ||
+                errorMessage.contains("Cannot initialize effect engine", ignoreCase = true) ||
+                errorMessage.contains("INVALID_OPERATION", ignoreCase = true) ||
+                errorMessage.contains("UnsupportedOperation", ignoreCase = true)
+        }
+
+        /**
+         * Pure, unit-testable policy deciding when to bypass `session=0` completely because OEM
+         * HAL rejected it and `DUMP` per-app session discovery (or active player sessions) handles DSP.
+         */
+        fun shouldSkipGlobalSession0Attach(
+            globalSession0OemBlocked: Boolean,
+            dumpDiscoveryEnabled: Boolean,
+            hasActiveNonGlobalSessions: Boolean
+        ): Boolean {
+            return globalSession0OemBlocked && (dumpDiscoveryEnabled || hasActiveNonGlobalSessions)
         }
 
         /**

@@ -159,6 +159,9 @@ class AuraAudioService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        AuraAudioEngine.getInstance().setDumpDiscoveryEnabled(
+            DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)
+        )
         AuraDiagnosticsLog.info("SVC", "AuraAudioService started")
         ensureNotificationChannel()
         registerAudioMonitors()
@@ -242,6 +245,9 @@ class AuraAudioService : Service() {
                 }
 
                 val engine = AuraAudioEngine.getInstance()
+                engine.setDumpDiscoveryEnabled(
+                    DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)
+                )
                 engine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
                 engine.applySoundTuning(
                     soundMode = prefs.soundMode,
@@ -311,6 +317,9 @@ class AuraAudioService : Service() {
     }
 
     private fun runDumpDiscoveryPass(configs: List<AudioPlaybackConfiguration>?) {
+        val dumpGranted = DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)
+        AuraAudioEngine.getInstance().setDumpDiscoveryEnabled(dumpGranted)
+        if (!dumpGranted) return
         val result = DumpSessionDiscoverer.discoverActiveSessions(
             context = applicationContext,
             configs = configs

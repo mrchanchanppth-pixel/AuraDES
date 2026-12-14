@@ -1,6 +1,7 @@
 package com.aurades.app
 
 import com.aurades.app.audio.AudioDiagnosticsSnapshot
+import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.DiagnosticLogEntry
 import com.aurades.app.audio.DiagnosticLogLevel
 import com.aurades.app.audio.DiagnosticRingBuffer
@@ -78,7 +79,9 @@ class AudioDiagnosticsAndDumpTest {
                 )
             ),
             virtualizer = VirtualizerDiagnostic(
-                supported = true,
+                activeSessionCount = 1,
+                attachedPlayerSessionCount = 1,
+                supportedByHal = true,
                 enabled = true,
                 strength = 500,
                 expectedActive = true
@@ -190,5 +193,121 @@ class AudioDiagnosticsAndDumpTest {
         assertEquals("com.google.android.youtube", filtered[0].packageName)
         assertEquals(301, filtered[1].sessionId)
         assertEquals("com.zhiliaoapp.musically", filtered[1].packageName)
+    }
+
+    @Test
+    fun globalSession0OemBypass_stopsRetrySpamAndReportsHealthyWhenDumpActive() {
+        assertTrue(
+            AuraAudioEngine.isOemBlockedGlobalSessionError(
+                "RuntimeException: Cannot initialize effect engine for type: 7261676f-6d75-7369-6364-28e2fd3ac39e Error: -3"
+            )
+        )
+        assertTrue(AuraAudioEngine.isOemBlockedGlobalSessionError("AudioEffect INVALID_OPERATION"))
+        assertTrue(AuraAudioEngine.isOemBlockedGlobalSessionError("UnsupportedOperationException: no UUID"))
+        assertFalse(AuraAudioEngine.isOemBlockedGlobalSessionError(null))
+        assertFalse(AuraAudioEngine.isOemBlockedGlobalSessionError("hasControl=false"))
+
+        // When session=0 is OEM-blocked and DUMP is enabled, skip retrying session=0
+        assertTrue(
+            AuraAudioEngine.shouldSkipGlobalSession0Attach(
+                globalSession0OemBlocked = true,
+                dumpDiscoveryEnabled = true,
+                hasActiveNonGlobalSessions = false
+            )
+        )
+        // If session=0 is NOT blocked, never skip it even when DUMP is enabled
+        assertFalse(
+            AuraAudioEngine.shouldSkipGlobalSession0Attach(
+                globalSession0OemBlocked = false,
+                dumpDiscoveryEnabled = true,
+                hasActiveNonGlobalSessions = true
+            )
+        )
+
+        // Diagnostic card #1 shows healthy Green checkmark & exact bypassed label
+        val bypassed = GlobalSession0Diagnostic(
+            initialized = false,
+            enabled = false,
+            hasControl = false,
+            bypassedByDump = true,
+            lastError = "RuntimeException: Error: -3"
+        )
+        assertTrue(bypassed.isHealthy)
+        assertEquals("Bypassed — Using DUMP Per-App Sessions ✓", bypassed.summaryText)
+
+        val report = DiagnosticRingBuffer.formatFullReport(
+            snapshot = AudioDiagnosticsSnapshot(
+                refreshedAt = "00:10:00",
+                globalSession0 = bypassed,
+                dumpDiscovery = DumpDiscoveryDiagnostic(granted = true, discoveredCount = 1)
+            ),
+            entries = emptyList()
+        )
+        assertTrue(report.contains("1. Global Session 0: OK - Bypassed — Using DUMP Per-App Sessions ✓"))
+    }
+
+    @Test
+    fun virtualizerDiagnostic_reportsActiveAttachedPlayerSessionsAndCleanHalFallback() {
+        // Active on 1 player session (e.g., Session 9369)
+        val activeOne = VirtualizerDiagnostic(
+            activeSessionCount = 1,
+            attachedPlayerSessionCount = 1,
+            supportedByHal = true,
+            enabled = true,
+            strength = 500,
+            expectedActive = true
+        )
+        assertTrue(activeOne.isHealthy)
+        assertEquals("Active on 1 session (500 / 1000)", activeOne.summaryText)
+
+        // Active on 2 player sessions
+        val activeTwo = VirtualizerDiagnostic(
+            activeSessionCount = 2,
+            attachedPlayerSessionCount = 2,
+            supportedByHal = true,
+            enabled = true,
+            strength = 800,
+            expectedActive = true
+        )
+        assertTrue(activeTwo.isHealthy)
+        assertEquals("Active on 2 sessions (800 / 1000)", activeTwo.summaryText)
+
+        // Device HAL lacks Virtualizer UUID completely -> graceful EQ Spatial Curve report without red error
+        val halUnsupported = VirtualizerDiagnostic(
+            activeSessionCount = 0,
+            attachedPlayerSessionCount = 1,
+            supportedByHal = false,
+            enabled = false,
+            strength = 500,
+            expectedActive = true,
+            lastError = null
+        )
+        assertTrue(halUnsupported.isHealthy)
+        assertEquals("Unsupported by Device HAL — Using EQ Spatial Curve", halUnsupported.summaryText)
+
+        // Natural 0% mode -> idle
+        val naturalIdle = VirtualizerDiagnostic(
+            activeSessionCount = 0,
+            attachedPlayerSessionCount = 1,
+            supportedByHal = true,
+            enabled = false,
+            strength = 0,
+            expectedActive = false
+        )
+        assertTrue(naturalIdle.isHealthy)
+        assertEquals("Supported • Idle (Natural 0%)", naturalIdle.summaryText)
+
+        // Real error on active player session -> unhealthy
+        val activeError = VirtualizerDiagnostic(
+            activeSessionCount = 0,
+            attachedPlayerSessionCount = 1,
+            supportedByHal = true,
+            enabled = false,
+            strength = 500,
+            expectedActive = true,
+            lastError = "IllegalStateException"
+        )
+        assertFalse(activeError.isHealthy)
+        assertEquals("Error on active session: IllegalStateException", activeError.summaryText)
     }
 }

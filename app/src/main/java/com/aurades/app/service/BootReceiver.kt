@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
@@ -50,6 +51,9 @@ class BootReceiver : BroadcastReceiver() {
                 }
 
                 val engine = AuraAudioEngine.getInstance()
+                engine.setDumpDiscoveryEnabled(
+                    DumpSessionDiscoverer.isDumpPermissionGranted(appContext)
+                )
                 engine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
                 engine.applySoundTuning(
                     soundMode = prefs.soundMode,

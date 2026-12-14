@@ -53,14 +53,19 @@ data class GlobalSession0Diagnostic(
     val hasControl: Boolean = false,
     val usingFallback: Boolean = false,
     val fallbackHealthy: Boolean = false,
+    val bypassedByDump: Boolean = false,
     val lastError: String? = null
 ) {
     val isDynamicsProcessingHealthy: Boolean
         get() = initialized && enabled && hasControl && !usingFallback
 
+    val isHealthy: Boolean
+        get() = isDynamicsProcessingHealthy || bypassedByDump
+
     val summaryText: String
         get() = when {
             isDynamicsProcessingHealthy -> "Initialized • enabled=true • hasControl=true"
+            bypassedByDump -> "Bypassed — Using DUMP Per-App Sessions ✓"
             usingFallback && fallbackHealthy -> {
                 val reason = lastError ?: "enabled=$enabled, hasControl=$hasControl"
                 "Fallback EQ/BassBoost active (DP blocked: $reason)"
@@ -91,22 +96,34 @@ data class DumpDiscoveryDiagnostic(
 }
 
 data class VirtualizerDiagnostic(
-    val supported: Boolean = false,
+    val activeSessionCount: Int = 0,
+    val attachedPlayerSessionCount: Int = 0,
+    val supportedByHal: Boolean = true,
     val enabled: Boolean = false,
     val strength: Int = 0,
     val expectedActive: Boolean = false,
     val lastError: String? = null
 ) {
     val isHealthy: Boolean
-        get() = supported && (!expectedActive || enabled) && lastError == null
+        get() = when {
+            activeSessionCount > 0 && enabled -> true
+            !supportedByHal -> true
+            !expectedActive && lastError == null -> true
+            attachedPlayerSessionCount == 0 && lastError == null -> true
+            else -> false
+        }
 
     val summaryText: String
         get() = when {
-            lastError != null -> "Error: $lastError"
-            !supported -> "Unsupported on this device's Audio HAL"
-            enabled -> "Supported & Enabled ($strength / 1000)"
+            activeSessionCount > 0 && enabled -> {
+                val noun = if (activeSessionCount == 1) "session" else "sessions"
+                "Active on $activeSessionCount $noun ($strength / 1000)"
+            }
+            !supportedByHal -> "Unsupported by Device HAL — Using EQ Spatial Curve"
             !expectedActive -> "Supported • Idle (Natural 0%)"
-            else -> "Supported but Disabled (enabled=false)"
+            attachedPlayerSessionCount == 0 -> "Ready — Waiting for active media session"
+            lastError != null -> "Error on active session: $lastError"
+            else -> "Attached on $attachedPlayerSessionCount session(s) but disabled"
         }
 }
 
@@ -213,7 +230,7 @@ class DiagnosticRingBuffer(val maxCapacity: Int = MAX_ENTRIES) {
         ): String {
             return buildString {
                 appendLine("=== AuraPod Pro Audio Engine Diagnostics (${snapshot.refreshedAt}) ===")
-                appendLine("1. Global Session 0: ${if (snapshot.globalSession0.isDynamicsProcessingHealthy) "OK" else "ISSUE"} - ${snapshot.globalSession0.summaryText}")
+                appendLine("1. Global Session 0: ${if (snapshot.globalSession0.isHealthy) "OK" else "ISSUE"} - ${snapshot.globalSession0.summaryText}")
                 appendLine("2. DUMP Discovery: ${if (snapshot.dumpDiscovery.granted) "OK" else "MISSING"} - ${snapshot.dumpDiscovery.summaryText}")
                 if (!snapshot.dumpDiscovery.granted && snapshot.dumpDiscovery.adbCommand.isNotBlank()) {
                     appendLine("   ADB Command: ${snapshot.dumpDiscovery.adbCommand}")
