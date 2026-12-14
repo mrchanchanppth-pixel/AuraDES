@@ -2,8 +2,8 @@ package com.aurades.app.data
 
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.log10
-import kotlin.math.roundToInt
 
 enum class AccentColorOption(
     val id: String,
@@ -194,7 +194,7 @@ object UtilityHelpers {
         if (maxVolume <= 0) return 0
         val safeMin = minVolume.coerceIn(0, maxVolume)
         val safePercent = clampSafeVolume(limitPercent)
-        return (maxVolume * safePercent / 100f).roundToInt().coerceIn(safeMin, maxVolume)
+        return floor(maxVolume * safePercent / 100.0).toInt().coerceIn(safeMin, maxVolume)
     }
 
     fun computeClampedVolume(
@@ -339,7 +339,6 @@ data class PersistedPrefs(
 ) {
     companion object {
         const val DEFAULT_DEVICE_NAME = "Aura fit D02"
-        const val DEFAULT_DEVICE_MAC = "37:E1:F5:19:48:91"
     }
 }
 
@@ -352,13 +351,11 @@ data class AuraPodUiState(
     val accentColor: AccentColorOption = AccentColorOption.IOS_BLUE,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val deviceName: String = PersistedPrefs.DEFAULT_DEVICE_NAME,
-    val deviceMac: String = PersistedPrefs.DEFAULT_DEVICE_MAC,
     val batteryLevel: Int? = null,
     val detectedAudioCodec: String? = null,
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
     val isRealBluetoothConnected: Boolean = false,
-    val isDemoMode: Boolean = false,
     val batteryOptimizationPrompted: Boolean = false,
     val soundMode: SoundMode = SoundMode.AI_ADAPTIVE,
     val lastManualSoundMode: SoundMode = SoundMode.SPATIAL_3D,

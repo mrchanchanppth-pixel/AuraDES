@@ -40,12 +40,16 @@ class SafeVolumeController private constructor(context: Context) {
     @Volatile
     private var isMonitoringRegistered: Boolean = false
 
+    private val absoluteVolumeRecheck = Runnable {
+        enforceIfNeeded(bypassRoutingCheck = false)
+    }
+
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_VOLUME_CHANGED) return
             val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
             if (streamType == AudioManager.STREAM_MUSIC || streamType == -1) {
-                enforceIfNeeded(bypassRoutingCheck = false)
+                enforceWithAbsoluteVolumeRetry()
             }
         }
     }
@@ -53,7 +57,7 @@ class SafeVolumeController private constructor(context: Context) {
     private val volumeContentObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
             super.onChange(selfChange)
-            enforceIfNeeded(bypassRoutingCheck = false)
+            enforceWithAbsoluteVolumeRetry()
         }
     }
 
@@ -61,7 +65,7 @@ class SafeVolumeController private constructor(context: Context) {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             if (addedDevices.isNullOrEmpty()) return
             if (addedDevices.any { isBluetoothOutputDevice(it) }) {
-                enforceIfNeeded(bypassRoutingCheck = false)
+                enforceWithAbsoluteVolumeRetry()
             }
         }
     }
@@ -83,20 +87,26 @@ class SafeVolumeController private constructor(context: Context) {
         }
     }
 
+    /**
+     * Checks strictly non-deprecated AudioManager output devices for Bluetooth A2DP or BLE Headset.
+     */
     fun isBluetoothAudioRouted(): Boolean {
         val outputs = try {
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         } catch (_: Exception) {
             emptyArray()
         }
-        val hasBluetoothDevice = outputs.any { isBluetoothOutputDevice(it) }
-        @Suppress("DEPRECATION")
-        val legacyA2dp = try {
-            audioManager.isBluetoothA2dpOn
-        } catch (_: Exception) {
-            false
-        }
-        return hasBluetoothDevice || legacyA2dp
+        return outputs.any { isBluetoothOutputDevice(it) }
+    }
+
+    /**
+     * Enforces the volume cap immediately and schedules a short follow-up check (80 ms) so
+     * Android 15 Bluetooth Absolute Volume / earbud touch-control steps never slip above the ceiling.
+     */
+    fun enforceWithAbsoluteVolumeRetry() {
+        enforceIfNeeded(bypassRoutingCheck = false)
+        mainHandler.removeCallbacks(absoluteVolumeRecheck)
+        mainHandler.postDelayed(absoluteVolumeRecheck, ABSOLUTE_VOLUME_RECHECK_MS)
     }
 
     fun enforceIfNeeded(bypassRoutingCheck: Boolean = false): Boolean {
@@ -186,19 +196,15 @@ class SafeVolumeController private constructor(context: Context) {
     }
 
     private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
-        return when (device.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
-            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-                )
-        }
+        return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
     }
 
     companion object {
-        private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
-        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val ABSOLUTE_VOLUME_RECHECK_MS = 80L
 
         @Volatile
         private var instance: SafeVolumeController? = null

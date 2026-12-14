@@ -19,6 +19,7 @@
 -keep public class com.aurades.app.service.SleepTimerService { *; }
 -keep public class com.aurades.app.service.FocusSoundService { *; }
 -keep public class com.aurades.app.service.AuraAudioService { *; }
+-keep public class com.aurades.app.service.AuraNotificationRestoreReceiver { *; }
 -keep class * extends android.app.Service { *; }
 -keep class * extends android.content.BroadcastReceiver { *; }
 -keep class androidx.core.content.FileProvider { *; }

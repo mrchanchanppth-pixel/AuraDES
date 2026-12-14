@@ -15,6 +15,31 @@ data class BluetoothDeviceSummary(
  */
 object BluetoothCodecMapper {
 
+    private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
+
+    /**
+     * Normalizes raw Bluetooth device names (trimming and collapsing repeated spaces),
+     * e.g., "Monster  Aura fit D02 " -> "Monster Aura fit D02".
+     */
+    fun normalizeDeviceName(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.trim().replace(MULTI_WHITESPACE_REGEX, " ")
+    }
+
+    /**
+     * Case-insensitive, whitespace-normalized match for Monster Aura fit D02 / AuraPod earbuds.
+     */
+    fun isTargetAuraDevice(rawName: String?): Boolean {
+        val normalized = normalizeDeviceName(rawName).lowercase()
+        if (normalized.isEmpty()) return false
+        return normalized.contains("aura fit d02") ||
+            normalized.contains("monster aura") ||
+            normalized.contains("aurapod") ||
+            (normalized.contains("aura") && normalized.contains("d02")) ||
+            normalized == "aura fit" ||
+            normalized == "d02"
+    }
+
     /**
      * Returns a valid percentage in 0..100, or null if Android/device reports -1 / unknown.
      * Never invents fake battery numbers.
@@ -70,16 +95,18 @@ object BluetoothCodecMapper {
     }
 
     private fun scoreCandidate(device: BluetoothDeviceSummary): Int {
-        val lower = device.name.lowercase()
+        val normalized = normalizeDeviceName(device.name)
+        val lower = normalized.lowercase()
         var score = if (device.isAudioClass) 20 else 0
-        if (lower.contains("aura") || lower.contains("d02")) score += 100
+        if (isTargetAuraDevice(normalized)) score += 120
+        if (lower.contains("aura") || lower.contains("d02")) score += 40
         if (lower.contains("monster")) score += 60
         if (lower.contains("pod") || lower.contains("bud") || lower.contains("ear") ||
             lower.contains("head") || lower.contains("tws")
         ) {
             score += 30
         }
-        if (device.name.isNotBlank()) score += 5
+        if (normalized.isNotBlank()) score += 5
         return score
     }
 }

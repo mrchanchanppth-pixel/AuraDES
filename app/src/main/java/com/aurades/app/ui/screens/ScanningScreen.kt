@@ -7,7 +7,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,24 +30,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
-import com.aurades.app.ui.components.IosGroupedCard
-import com.aurades.app.ui.components.IosPillButton
-import com.aurades.app.ui.components.IosSectionHeader
 import com.aurades.app.ui.components.ScanningRadarEarbud
-import com.aurades.app.ui.components.TwinEarbudsSmallIcon
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
 
+/**
+ * Clean disconnected gate screen: displays only the Apple iOS OLED Dark radar and scanning status
+ * with zero MAC/IP addresses and no bypass into earbud tuning until real earbuds connect.
+ */
 @Composable
 fun ScanningScreen(
     uiState: AuraPodUiState,
-    onConnectClick: () -> Unit,
-    onPreviewDemoClick: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -95,18 +89,17 @@ fun ScanningScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
-
             // Smooth dual-ripple radar around dimmed earbud silhouette
             ScanningRadarEarbud(
                 accentColor = palette.accent,
                 size = 232.dp
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
                 text = strings.noHeadphonesConnected,
@@ -125,10 +118,10 @@ fun ScanningScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -154,74 +147,7 @@ fun ScanningScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // PAIRED DEVICES card
-            Column(modifier = Modifier.fillMaxWidth()) {
-                IosSectionHeader(text = strings.pairedDevicesHeader)
-
-                IosGroupedCard(cornerRadius = 16.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TwinEarbudsSmallIcon(
-                            tint = Color(0xFFD1D1D6),
-                            size = 28.dp
-                        )
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = uiState.deviceName,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 16.sp
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${strings.lastPairedPrefix} ${uiState.deviceMac}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        IosPillButton(
-                            text = strings.connect,
-                            onClick = onConnectClick,
-                            containerColor = palette.accent,
-                            isLoading = uiState.isConnecting,
-                            minWidth = 96.dp,
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(48.dp))
         }
-
-        // Subtle secondary pill button for offline UI testing
-        IosPillButton(
-            text = strings.previewDemoMode,
-            onClick = onPreviewDemoClick,
-            containerColor = Color(0xFF141416),
-            contentColor = Color(0xFFE5E5EA),
-            borderColor = IosColors.Divider,
-            enabled = !uiState.isConnecting,
-            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 12.dp),
-            modifier = Modifier.padding(bottom = 24.dp)
-        )
     }
 }

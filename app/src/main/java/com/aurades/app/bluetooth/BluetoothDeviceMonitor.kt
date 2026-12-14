@@ -32,9 +32,6 @@ data class BluetoothConnectionSnapshot(
     val isBluetoothEnabled: Boolean = false,
     val isConnected: Boolean = false,
     val connectedDeviceName: String? = null,
-    val connectedDeviceAddress: String? = null,
-    val pairedDeviceName: String? = null,
-    val pairedDeviceAddress: String? = null,
     val batteryPercent: Int? = null,
     val activeCodecLabel: String? = null
 )
@@ -58,6 +55,9 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
     @Volatile
     private var headsetProxy: BluetoothHeadset? = null
+
+    @Volatile
+    private var activeDeviceAddressInternal: String? = null
 
     @Volatile
     private var isStarted: Boolean = false
@@ -197,21 +197,23 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         if (!hasPerm || adapter == null || !btEnabled) {
             // Even before BLUETOOTH_CONNECT is granted, AudioDeviceInfo can report an active BT audio route
             if (audioBtOutput != null) {
-                val routeName = audioBtOutput.productName?.toString()?.takeIf { it.isNotBlank() }
+                val routeName = BluetoothCodecMapper.normalizeDeviceName(audioBtOutput.productName?.toString())
+                    .takeIf { it.isNotBlank() }
                 val routeAddress = audioBtOutput.address.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+                activeDeviceAddressInternal = routeAddress
                 val codec = BluetoothCodecMapper.audioFormatEncodingsToLabel(audioBtOutput.encodings)
                 _state.value = BluetoothConnectionSnapshot(
                     hasPermission = hasPerm,
-                    isBluetoothEnabled = btEnabled || true,
+                    isBluetoothEnabled = true,
                     isConnected = true,
                     connectedDeviceName = routeName,
-                    connectedDeviceAddress = routeAddress,
-                    pairedDeviceName = routeName,
-                    pairedDeviceAddress = routeAddress,
-                    batteryPercent = null,
+                    batteryPercent = routeAddress?.let {
+                        BluetoothCodecMapper.sanitizeBatteryPercent(batteryCacheByAddress[it])
+                    },
                     activeCodecLabel = codec
                 )
             } else {
+                activeDeviceAddressInternal = null
                 _state.value = BluetoothConnectionSnapshot(
                     hasPermission = hasPerm,
                     isBluetoothEnabled = btEnabled,
@@ -224,7 +226,7 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         val connectedDevices = collectConnectedBluetoothDevices()
         val connectedSummaries = connectedDevices.map { device ->
             BluetoothDeviceSummary(
-                name = safeDeviceName(device).orEmpty(),
+                name = BluetoothCodecMapper.normalizeDeviceName(safeDeviceName(device)),
                 address = device.address.orEmpty(),
                 isAudioClass = isAudioBluetoothDevice(device)
             )
@@ -234,24 +236,22 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
             connectedDevices.firstOrNull { it.address == summary.address }
         }
 
-        val bondedDevices = safeBondedDevices(adapter)
-        val bondedSummaries = bondedDevices.map { device ->
-            BluetoothDeviceSummary(
-                name = safeDeviceName(device).orEmpty(),
-                address = device.address.orEmpty(),
-                isAudioClass = isAudioBluetoothDevice(device)
-            )
-        }
-        val preferredPairedSummary = BluetoothCodecMapper.selectPreferredDevice(bondedSummaries)
-
         val isConnected = activeConnectedDevice != null || audioBtOutput != null
-        val connectedName = activeConnectedDevice?.let { safeDeviceName(it) }
-            ?: audioBtOutput?.productName?.toString()?.takeIf { it.isNotBlank() }
+        val connectedName = activeConnectedDevice?.let {
+            BluetoothCodecMapper.normalizeDeviceName(safeDeviceName(it)).takeIf { n -> n.isNotBlank() }
+        } ?: audioBtOutput?.productName?.toString()?.let {
+            BluetoothCodecMapper.normalizeDeviceName(it).takeIf { n -> n.isNotBlank() }
+        }
         val connectedAddress = activeConnectedDevice?.address
             ?: audioBtOutput?.address?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+        activeDeviceAddressInternal = if (isConnected) connectedAddress else null
 
-        val batteryPercent = activeConnectedDevice?.let { readDeviceBatteryLevel(it) }
-            ?: connectedAddress?.let { BluetoothCodecMapper.sanitizeBatteryPercent(batteryCacheByAddress[it]) }
+        val batteryPercent = if (isConnected) {
+            activeConnectedDevice?.let { readDeviceBatteryLevel(it) }
+                ?: connectedAddress?.let { BluetoothCodecMapper.sanitizeBatteryPercent(batteryCacheByAddress[it]) }
+        } else {
+            null
+        }
 
         val codecLabel = if (isConnected) {
             readActiveCodecLabel(activeConnectedDevice, audioBtOutput)
@@ -264,46 +264,13 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
             isBluetoothEnabled = true,
             isConnected = isConnected,
             connectedDeviceName = connectedName,
-            connectedDeviceAddress = connectedAddress,
-            pairedDeviceName = connectedName ?: preferredPairedSummary?.name?.takeIf { it.isNotBlank() },
-            pairedDeviceAddress = connectedAddress ?: preferredPairedSummary?.address?.takeIf { it.isNotBlank() },
             batteryPercent = batteryPercent,
             activeCodecLabel = codecLabel
         )
     }
 
     /**
-     * Attempts to connect to the preferred paired audio device via A2DP proxy, falling back cleanly
-     * to Android's Bluetooth Settings screen if Android 15 restricts direct hidden connect().
-     * Returns true if already connected or direct connect invocation was accepted.
-     */
-    @SuppressLint("MissingPermission")
-    fun requestConnect(context: Context): Boolean {
-        refresh()
-        if (_state.value.isConnected) return true
-
-        val adapter = bluetoothManager?.adapter
-        if (hasBluetoothConnectPermission() && adapter != null && adapter.isEnabled) {
-            val targetAddress = _state.value.pairedDeviceAddress
-            val targetDevice = safeBondedDevices(adapter).firstOrNull { it.address == targetAddress }
-            val proxy = a2dpProxy
-            if (targetDevice != null && proxy != null) {
-                val invoked = try {
-                    val method = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
-                    (method.invoke(proxy, targetDevice) as? Boolean) == true
-                } catch (_: Throwable) {
-                    false
-                }
-                if (invoked) return true
-            }
-        }
-
-        openBluetoothSettings(context)
-        return false
-    }
-
-    /**
-     * Attempts to unpair the active/paired Bluetooth device safely, falling back cleanly to
+     * Attempts to unpair the active Bluetooth device safely, falling back cleanly to
      * Android Bluetooth Settings when Android 15 restricts removeBond().
      */
     @SuppressLint("MissingPermission")
@@ -312,7 +279,7 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         var removed = false
 
         if (hasBluetoothConnectPermission() && adapter != null) {
-            val targetAddress = _state.value.connectedDeviceAddress ?: _state.value.pairedDeviceAddress
+            val targetAddress = activeDeviceAddressInternal
             val targetDevice = safeBondedDevices(adapter).firstOrNull { it.address == targetAddress }
             if (targetDevice != null) {
                 targetAddress?.let { batteryCacheByAddress.remove(it) }
@@ -459,14 +426,9 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
     }
 
     private fun isBluetoothAudioOutput(device: AudioDeviceInfo): Boolean {
-        return when (device.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
-            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-                )
-        }
+        return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
     }
 
     private fun Intent.getBluetoothDeviceExtra(): BluetoothDevice? {

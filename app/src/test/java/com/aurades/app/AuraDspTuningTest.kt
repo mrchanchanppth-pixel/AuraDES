@@ -140,37 +140,41 @@ class AuraDspTuningTest {
         assertFalse(naturalFlat.mbcEnabled)
         assertTrue(naturalFlat.limiter.enabled)
 
-        // 2. AI Adaptive: AirPods-standard deep, tight, clean, airy audiophile signature
+        // 2. AI Adaptive: AirPods Pro 3 ("Warm, Deep & Smooth" fatigue-free signature)
         val ai = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.AI_ADAPTIVE,
             subBassPercent = 0,
             surroundPercent = 0,
             vocalPercent = 0
         )
-        assertEquals(8.0f, ai.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(8.5f, ai.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(2.0f, ai.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
+        assertEquals(7.0f, ai.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(7.5f, ai.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
         assertEquals(-3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(3.0f, ai.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(4.0f, ai.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
-        assertEquals(3.0f, ai.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
-        assertEquals(600, ai.virtualizerStrength)
+        assertEquals(2.0f, ai.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
+        assertEquals(2.5f, ai.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(-0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
+        assertEquals(500, ai.virtualizerStrength)
         assertTrue(ai.mbcEnabled)
         assertTrue(ai.limiter.enabled)
 
-        // 3. 3D Spatial: 900/1000 wide stage + +6.5 dB @ 64Hz + -2.5 dB @ 250Hz + +3.5 dB @ 2k-4kHz
+        // 3. 3D Spatial: AirPods Pro 3 Cinema / Movie Spatial Audio (800/1000 stage + dialogue lock)
         val spatial = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.SPATIAL_3D,
             subBassPercent = SubBassPreset.PUNCHY.targetPercent,
             surroundPercent = SurroundPreset.CINEMA_3D.targetPercent,
             vocalPercent = VocalPreset.ENHANCED.targetPercent
         )
-        assertEquals(900, spatial.virtualizerStrength)
-        assertEquals(6.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(-2.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(800, spatial.virtualizerStrength)
+        assertEquals(7.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(6.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(0.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
+        assertEquals(-3.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
         assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
         assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(1.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(0.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
         assertTrue(spatial.mbcEnabled)
 
         // Stage 2 Stereo Balance math remains completely orthogonal
@@ -199,16 +203,23 @@ class AuraDspTuningTest {
         assertEquals("Opus", BluetoothCodecMapper.codecTypeIdToLabel(6))
         assertNull(BluetoothCodecMapper.codecTypeIdToLabel(99))
 
+        // Whitespace-normalized & case-insensitive Monster Aura fit D02 matching
+        assertEquals("Monster Aura fit D02", BluetoothCodecMapper.normalizeDeviceName("  Monster   Aura  fit   D02  "))
+        assertTrue(BluetoothCodecMapper.isTargetAuraDevice("Monster  Aura fit D02"))
+        assertTrue(BluetoothCodecMapper.isTargetAuraDevice("aura fit d02"))
+        assertTrue(BluetoothCodecMapper.isTargetAuraDevice("MONSTER   AURA FIT D02"))
+        assertFalse(BluetoothCodecMapper.isTargetAuraDevice("Car Multimedia"))
+        assertFalse(BluetoothCodecMapper.isTargetAuraDevice(null))
+
         // Preferred earbud selection prioritizes Aura fit D02 over generic Bluetooth peripherals
         val selected = BluetoothCodecMapper.selectPreferredDevice(
             listOf(
                 BluetoothDeviceSummary(name = "Car Multimedia", address = "11:22:33:44:55:66", isAudioClass = true),
                 BluetoothDeviceSummary(name = "Smart Watch", address = "AA:BB:CC:DD:EE:FF", isAudioClass = false),
-                BluetoothDeviceSummary(name = "Aura fit D02", address = "37:E1:F5:19:48:91", isAudioClass = true)
+                BluetoothDeviceSummary(name = "Monster  Aura fit D02", address = "37:E1:F5:19:48:91", isAudioClass = true)
             )
         )
-        assertEquals("Aura fit D02", selected?.name)
-        assertEquals("37:E1:F5:19:48:91", selected?.address)
+        assertEquals("Monster Aura fit D02", BluetoothCodecMapper.normalizeDeviceName(selected?.name))
         assertNull(BluetoothCodecMapper.selectPreferredDevice(emptyList()))
     }
 }

@@ -92,28 +92,29 @@ class UtilityFeaturesTest {
     }
 
     @Test
-    fun safeVolumeMath_calculatesRoundedCeilingAndClampsOnlyWhenExceeded() {
-        // Standard 15-step Android STREAM_MUSIC scale
-        assertEquals(13, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 85))
-        assertEquals(11, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 70))
+    fun safeVolumeMath_calculatesFlooredCeilingAndNeverExceedsLimit() {
+        // Strict floor math on standard 15-step Android STREAM_MUSIC scale (never rounds above cap)
+        assertEquals(12, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 80))
+        assertEquals(12, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 85))
+        assertEquals(10, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 70))
         assertEquals(15, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 100))
 
         // Higher-resolution 25-step and 150-step OEM scales
         assertEquals(21, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 25, limitPercent = 85))
-        assertEquals(128, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 150, limitPercent = 85))
+        assertEquals(127, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 150, limitPercent = 85))
 
         // Out-of-range limit percent is clamped to 70..100
-        assertEquals(11, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 40))
+        assertEquals(10, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 40))
         assertEquals(15, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 140))
 
         // Respects non-zero minVolume
         assertEquals(12, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 70, minVolume = 12))
         assertEquals(0, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 0, limitPercent = 85))
 
-        // computeClampedVolume returns target only when current exceeds ceiling
-        assertEquals(13, UtilityHelpers.computeClampedVolume(currentVolume = 15, maxVolume = 15, limitPercent = 85))
-        assertEquals(13, UtilityHelpers.computeClampedVolume(currentVolume = 14, maxVolume = 15, limitPercent = 85))
-        assertNull(UtilityHelpers.computeClampedVolume(currentVolume = 13, maxVolume = 15, limitPercent = 85))
+        // computeClampedVolume returns floored target only when current exceeds cap
+        assertEquals(12, UtilityHelpers.computeClampedVolume(currentVolume = 15, maxVolume = 15, limitPercent = 85))
+        assertEquals(12, UtilityHelpers.computeClampedVolume(currentVolume = 13, maxVolume = 15, limitPercent = 85))
+        assertNull(UtilityHelpers.computeClampedVolume(currentVolume = 12, maxVolume = 15, limitPercent = 85))
         assertNull(UtilityHelpers.computeClampedVolume(currentVolume = 8, maxVolume = 15, limitPercent = 85))
     }
 

@@ -177,40 +177,37 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     val navController = rememberNavController()
                     val currentBackStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = currentBackStackEntry?.destination?.route
-                    val startDestination = if (uiState.onboardingCompleted) {
-                        AuraRoutes.SCANNING
-                    } else {
-                        AuraRoutes.ONBOARDING
+                    val startDestination = when {
+                        !uiState.onboardingCompleted -> AuraRoutes.ONBOARDING
+                        uiState.isRealBluetoothConnected -> AuraRoutes.CONNECTED
+                        else -> AuraRoutes.SCANNING
                     }
 
-                    // Auto-transition Scanning <-> Connected when real Bluetooth earbuds connect or disconnect
-                    var lastHandledRealConnected by remember { mutableStateOf(false) }
+                    // Strict connection gate: auto-enter Connected when real earbuds connect,
+                    // and block/exit earbuds tuning & utilities whenever disconnected.
                     LaunchedEffect(
                         currentRoute,
                         uiState.isRealBluetoothConnected,
-                        uiState.autoConnect,
-                        uiState.isDemoMode,
                         uiState.onboardingCompleted
                     ) {
                         if (!uiState.onboardingCompleted || currentRoute == null) return@LaunchedEffect
 
-                        if (uiState.isRealBluetoothConnected && !lastHandledRealConnected) {
-                            lastHandledRealConnected = true
-                            if (uiState.autoConnect && currentRoute == AuraRoutes.SCANNING) {
+                        if (uiState.isRealBluetoothConnected) {
+                            if (currentRoute == AuraRoutes.SCANNING) {
                                 navController.navigate(AuraRoutes.CONNECTED) {
+                                    popUpTo(AuraRoutes.SCANNING) { inclusive = true }
                                     launchSingleTop = true
                                 }
                             }
-                        } else if (!uiState.isRealBluetoothConnected && lastHandledRealConnected) {
-                            lastHandledRealConnected = false
+                        } else {
                             val isOnDeviceFlow = currentRoute == AuraRoutes.CONNECTED ||
                                 currentRoute.startsWith("tuning_") ||
                                 currentRoute.startsWith("utility_")
-                            if (!uiState.isDemoMode && isOnDeviceFlow) {
-                                navController.popBackStack(
-                                    route = AuraRoutes.SCANNING,
-                                    inclusive = false
-                                )
+                            if (isOnDeviceFlow) {
+                                navController.navigate(AuraRoutes.SCANNING) {
+                                    popUpTo(0) { inclusive = true }
+                                    launchSingleTop = true
+                                }
                             }
                         }
                     }
@@ -246,7 +243,12 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onToggleAnalyzer = viewModel::setPermLiveSoundAnalyzer,
                                 onContinue = {
                                     viewModel.completeOnboarding {
-                                        navController.navigate(AuraRoutes.SCANNING) {
+                                        val nextRoute = if (uiState.isRealBluetoothConnected) {
+                                            AuraRoutes.CONNECTED
+                                        } else {
+                                            AuraRoutes.SCANNING
+                                        }
+                                        navController.navigate(nextRoute) {
                                             popUpTo(AuraRoutes.ONBOARDING) { inclusive = true }
                                         }
                                     }
@@ -257,20 +259,6 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         composable(AuraRoutes.SCANNING) {
                             ScanningScreen(
                                 uiState = uiState,
-                                onConnectClick = {
-                                    viewModel.connectToPairedDevice {
-                                        navController.navigate(AuraRoutes.CONNECTED) {
-                                            launchSingleTop = true
-                                        }
-                                    }
-                                },
-                                onPreviewDemoClick = {
-                                    viewModel.openDemoMode {
-                                        navController.navigate(AuraRoutes.CONNECTED) {
-                                            launchSingleTop = true
-                                        }
-                                    }
-                                },
                                 onOpenSettings = {
                                     navController.navigate(AuraRoutes.SETTINGS_FROM_HOME) {
                                         launchSingleTop = true
@@ -283,8 +271,12 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             ConnectedScreen(
                                 uiState = uiState,
                                 onBackToDevices = {
-                                    viewModel.exitDemoModeIfActive()
-                                    navController.popBackStack()
+                                    if (!uiState.isRealBluetoothConnected) {
+                                        navController.navigate(AuraRoutes.SCANNING) {
+                                            popUpTo(0) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
                                 },
                                 onOpenSettings = {
                                     navController.navigate(AuraRoutes.SETTINGS_FROM_DEVICE) {
@@ -336,10 +328,10 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onToggleAutoConnect = viewModel::setAutoConnect,
                                 onForgetDevice = {
                                     viewModel.forgetDevice {
-                                        navController.popBackStack(
-                                            route = AuraRoutes.SCANNING,
-                                            inclusive = false
-                                        )
+                                        navController.navigate(AuraRoutes.SCANNING) {
+                                            popUpTo(0) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
                             )

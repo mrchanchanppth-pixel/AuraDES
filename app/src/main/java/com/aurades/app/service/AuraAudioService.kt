@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -67,6 +69,14 @@ class AuraAudioService : Service() {
     private val audioSessionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
+            if (action == SafeVolumeController.ACTION_VOLUME_CHANGED) {
+                val streamType = intent.getIntExtra(SafeVolumeController.EXTRA_VOLUME_STREAM_TYPE, -1)
+                if (streamType == AudioManager.STREAM_MUSIC || streamType == -1) {
+                    SafeVolumeController.getInstance(applicationContext).enforceWithAbsoluteVolumeRetry()
+                }
+                return
+            }
+
             val sessionId = intent.getIntExtra(
                 AudioEffect.EXTRA_AUDIO_SESSION,
                 AudioEffect.ERROR_BAD_VALUE
@@ -86,6 +96,13 @@ class AuraAudioService : Service() {
                     AuraAudioEngine.getInstance().detachAudioSession(sessionId)
                 }
             }
+        }
+    }
+
+    private val systemVolumeContentObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            SafeVolumeController.getInstance(applicationContext).enforceWithAbsoluteVolumeRetry()
         }
     }
 
@@ -138,6 +155,16 @@ class AuraAudioService : Service() {
                     activeSoundMode = SoundMode.fromId(modeId)
                 }
                 updateNotification(activeSoundMode)
+            }
+
+            ACTION_REPOST_NOTIFICATION -> {
+                val notification = buildNotification(activeSoundMode)
+                promoteToForeground(notification)
+                try {
+                    notificationManager.notify(NOTIFICATION_ID, notification)
+                } catch (_: SecurityException) {
+                    // Android 13+ notification permission denied
+                }
             }
 
             ACTION_STOP -> {
@@ -219,6 +246,7 @@ class AuraAudioService : Service() {
         val filter = IntentFilter().apply {
             addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
             addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+            addAction(SafeVolumeController.ACTION_VOLUME_CHANGED)
         }
         try {
             ContextCompat.registerReceiver(
@@ -229,6 +257,16 @@ class AuraAudioService : Service() {
             )
         } catch (_: Exception) {
             // Global session 0 fallback remains active
+        }
+
+        try {
+            contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                systemVolumeContentObserver
+            )
+        } catch (_: Exception) {
+            // Ignore on restricted profiles
         }
 
         try {
@@ -254,6 +292,11 @@ class AuraAudioService : Service() {
             // Already unregistered
         }
         try {
+            contentResolver.unregisterContentObserver(systemVolumeContentObserver)
+        } catch (_: Exception) {
+            // Ignore
+        }
+        try {
             audioManager.unregisterAudioPlaybackCallback(audioPlaybackCallback)
         } catch (_: Exception) {
             // Ignore
@@ -267,14 +310,9 @@ class AuraAudioService : Service() {
     }
 
     private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
-        return when (device.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
-            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-                )
-        }
+        return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
     }
 
     private fun ensureNotificationChannel() {
@@ -323,23 +361,40 @@ class AuraAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val restoreIntent = Intent(this, AuraNotificationRestoreReceiver::class.java).apply {
+            action = ACTION_REPOST_NOTIFICATION
+        }
+        val deletePendingIntent = PendingIntent.getBroadcast(
+            this,
+            REQ_REPOST_NOTIFICATION,
+            restoreIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val modeLabel = when (mode) {
             SoundMode.NATURAL -> "Natural Mode"
             SoundMode.SPATIAL_3D -> "3D Spatial Mode"
             SoundMode.AI_ADAPTIVE -> "AI Adaptive Mode"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_audio_dsp)
             .setContentTitle("AuraPod Pro • Audio DSP Active")
             .setContentText(modeLabel)
             .setContentIntent(contentPendingIntent)
+            .setDeleteIntent(deletePendingIntent)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+
+        notification.flags = notification.flags or
+            Notification.FLAG_NO_CLEAR or
+            Notification.FLAG_ONGOING_EVENT
+        return notification
     }
 
     private fun stopForegroundAndSelf() {
@@ -356,10 +411,12 @@ class AuraAudioService : Service() {
         private const val CHANNEL_ID = "aurapod_audio_dsp"
         private const val NOTIFICATION_ID = 4104
         private const val REQ_OPEN_APP = 301
+        private const val REQ_REPOST_NOTIFICATION = 302
         private const val ROUTE_REATTACH_DEBOUNCE_MS = 350L
 
         const val ACTION_START = "com.aurades.app.action.AURA_AUDIO_DSP_START"
         const val ACTION_UPDATE_MODE = "com.aurades.app.action.AURA_AUDIO_DSP_UPDATE_MODE"
+        const val ACTION_REPOST_NOTIFICATION = "com.aurades.app.action.AURA_AUDIO_DSP_REPOST_NOTIFICATION"
         const val ACTION_STOP = "com.aurades.app.action.AURA_AUDIO_DSP_STOP"
         const val EXTRA_SOUND_MODE_ID = "extra_aura_sound_mode_id"
 
@@ -387,6 +444,19 @@ class AuraAudioService : Service() {
             val intent = Intent(appContext, AuraAudioService::class.java).apply {
                 action = ACTION_UPDATE_MODE
                 putExtra(EXTRA_SOUND_MODE_ID, soundMode.id)
+            }
+            try {
+                appContext.startService(intent)
+            } catch (_: Exception) {
+                // Ignore if service was stopped by system
+            }
+        }
+
+        fun repostNotification(context: Context) {
+            if (!isRunning) return
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, AuraAudioService::class.java).apply {
+                action = ACTION_REPOST_NOTIFICATION
             }
             try {
                 appContext.startService(intent)
