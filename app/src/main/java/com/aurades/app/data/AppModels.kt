@@ -147,10 +147,11 @@ enum class MicBoostMode(val id: String, val defaultGain: Int) {
 }
 
 data class UpdateInfo(
-    val latestVersionCode: Int,
+    val tagName: String,
     val latestVersionName: String,
     val apkDownloadUrl: String,
-    val releaseNotes: String
+    val releaseNotes: String,
+    val assetName: String = "app-release.apk"
 )
 
 sealed interface UpdateCheckResult {

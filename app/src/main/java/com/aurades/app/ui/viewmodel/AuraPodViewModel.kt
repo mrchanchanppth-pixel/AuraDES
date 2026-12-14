@@ -345,7 +345,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
             val startTime = System.currentTimeMillis()
             val result = UpdateManager.checkForUpdate(
-                currentVersionCode = BuildConfig.VERSION_CODE,
                 currentVersionName = BuildConfig.VERSION_NAME
             )
 
@@ -413,12 +412,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun openForceUpdatePreview() {
         val sampleInfo = UpdateInfo(
-            latestVersionCode = BuildConfig.VERSION_CODE + 1,
+            tagName = "v1.1.0",
             latestVersionName = "1.1.0",
-            apkDownloadUrl = "https://github.com/mrchanchanppth-pixel/AuraDES/releases/download/v1.1.0/app-debug.apk",
+            apkDownloadUrl = "${UpdateManager.TRUSTED_APK_URL_PREFIX}v1.1.0/AuraPodPro-v1.1.0.apk",
             releaseNotes = "• Upgraded 3D Spatial Audio Engine & Sub-Bass DSP\n" +
-                "• Faster Bluetooth auto-connect for Aura fit D02\n" +
-                "• Improved Khmer & English localization polish"
+                "• Hardened R8 release security & verified HTTPS OTA downloads\n" +
+                "• Improved Khmer & English localization polish",
+            assetName = "AuraPodPro-v1.1.0.apk"
         )
         _uiState.update {
             it.copy(

@@ -1,8 +1,20 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val keystoreBase64Env = System.getenv("KEYSTORE_BASE64")?.trim().orEmpty()
+val keystorePasswordEnv = System.getenv("KEYSTORE_PASSWORD")?.trim().orEmpty()
+val keyAliasEnv = System.getenv("KEY_ALIAS")?.trim().orEmpty()
+val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.trim().orEmpty().ifEmpty { keystorePasswordEnv }
+
+val hasReleaseSigningSecrets = keystoreBase64Env.isNotEmpty() &&
+    keystorePasswordEnv.isNotEmpty() &&
+    keyAliasEnv.isNotEmpty() &&
+    keyPasswordEnv.isNotEmpty()
 
 android {
     namespace = "com.aurades.app"
@@ -21,9 +33,38 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigningSecrets) {
+            create("release") {
+                val decodedKeystoreFile = layout.buildDirectory
+                    .file("signing/release-keystore.jks")
+                    .get()
+                    .asFile
+                decodedKeystoreFile.parentFile?.mkdirs()
+                decodedKeystoreFile.writeBytes(Base64.getMimeDecoder().decode(keystoreBase64Env))
+
+                storeFile = decodedKeystoreFile
+                storePassword = keystorePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            signingConfig = if (hasReleaseSigningSecrets) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.lifecycle("Release signing secrets not set; falling back to debug signing config.")
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -51,6 +92,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/9/previous-compilation-data.bin"
         }
     }
 }

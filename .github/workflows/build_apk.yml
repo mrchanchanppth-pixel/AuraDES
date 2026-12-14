@@ -1,17 +1,20 @@
-name: Build AuraPod Pro Debug APK
+name: AuraPod Pro CI & Automated Release
 
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build & Test Debug APK
+  ci_build:
+    name: Build, Test & Verify R8 (main)
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -34,57 +37,168 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload app-debug.apk artifact
+      - name: Verify Hardened R8 Release Compilation
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: AuraPodPro-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Publish GitHub Release with app-debug.apk
+  release_build:
+    name: Build Hardened Signed APK & Publish Release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Extract tag version and auto-update app/build.gradle.kts
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+
+          tag = os.environ["GITHUB_REF_NAME"].strip()
+          version_name = tag.lstrip("vV")
+          match = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$", version_name)
+          if not match:
+              print(f"ERROR: Tag '{tag}' must follow SemVer (e.g., v1.0.2)", file=sys.stderr)
+              sys.exit(1)
+
+          major, minor, patch = map(int, match.groups())
+          computed_code = major * 10000 + minor * 100 + patch
+
+          gradle_file = pathlib.Path("app/build.gradle.kts")
+          content = gradle_file.read_text(encoding="utf-8")
+
+          current_match = re.search(r"versionCode\s*=\s*(\d+)", content)
+          current_code = int(current_match.group(1)) if current_match else 1
+          new_code = max(computed_code, current_code + 1)
+
+          updated, code_count = re.subn(
+              r"versionCode\s*=\s*\d+",
+              f"versionCode = {new_code}",
+              content,
+              count=1,
+          )
+          updated, name_count = re.subn(
+              r'versionName\s*=\s*"[^"]*"',
+              f'versionName = "{version_name}"',
+              updated,
+              count=1,
+          )
+          if code_count != 1 or name_count != 1:
+              print("ERROR: Could not locate versionCode/versionName in app/build.gradle.kts", file=sys.stderr)
+              sys.exit(1)
+
+          gradle_file.write_text(updated, encoding="utf-8")
+          print(f"Configured release build: tag={tag}, versionName={version_name}, versionCode={new_code}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
+              fh.write(f"version_name={version_name}\n")
+              fh.write(f"version_code={new_code}\n")
+          PY
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build hardened, signed Release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+
+      - name: Stage release APK and compute SHA-256
+        id: apk
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          OUT_APK="AuraPodPro-${TAG}.apk"
+
+          if [ ! -f "$SRC_APK" ]; then
+            echo "ERROR: Release APK missing at $SRC_APK"
+            exit 1
+          fi
+
+          cp "$SRC_APK" "$OUT_APK"
+          SHA256=$(sha256sum "$OUT_APK" | awk '{print $1}')
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_APK"
+
+      - name: Upload Release APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuraPodPro-release-${{ steps.version.outputs.tag }}
+          path: ${{ steps.apk.outputs.apk_path }}
+          retention-days: 90
+
+      - name: Publish Public GitHub Release with Signed APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION_NAME="${{ steps.version.outputs.version_name }}"
+          VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          APK_FILE="${{ steps.apk.outputs.apk_path }}"
+          SHA256="${{ steps.apk.outputs.sha256 }}"
 
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "Built APK not found at $APK_PATH"
-            exit 1
-          fi
-
-          VERSION_NAME=""
-          RELEASE_NOTES=""
-          if [ -f version.json ]; then
-            VERSION_NAME=$(jq -r '.latestVersionName // empty' version.json)
-            RELEASE_NOTES=$(jq -r '.releaseNotes // empty' version.json)
-          fi
-
-          if [ -n "$VERSION_NAME" ]; then
-            TAG="v${VERSION_NAME#v}"
-          else
-            TAG="latest"
-          fi
-
-          if [ -z "$RELEASE_NOTES" ]; then
-            RELEASE_NOTES="Automated debug APK build from commit ${GITHUB_SHA::7}."
-          fi
-
+          PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -vx "$TAG" | head -n 1 || true)
           NOTES_FILE="$(mktemp)"
-          printf '%s\n' "$RELEASE_NOTES" > "$NOTES_FILE"
+          {
+            echo "### AuraPod Pro ${TAG}"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --pretty=format:"• %s" --no-merges || true
+            else
+              git log -n 10 --pretty=format:"• %s" --no-merges || true
+            fi
+            echo ""
+            echo ""
+            echo "**Build Metadata**"
+            echo "- Version: \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
+            echo "- Hardening: R8 obfuscation, resource shrinking, HTTPS-only OTA verification"
+            echo "- SHA-256: \`${SHA256}\`"
+          } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Updating existing GitHub Release: $TAG"
+            echo "Updating existing GitHub Release ${TAG}..."
             gh release edit "$TAG" \
-              --title "AuraPod Pro $TAG" \
+              --title "AuraPod Pro ${TAG}" \
               --notes-file "$NOTES_FILE" \
               --latest
-            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release upload "$TAG" "$APK_FILE" --clobber
           else
-            echo "Creating new GitHub Release: $TAG"
-            gh release create "$TAG" "$APK_PATH" \
+            echo "Creating new public GitHub Release ${TAG}..."
+            gh release create "$TAG" "$APK_FILE" \
               --target "$GITHUB_SHA" \
-              --title "AuraPod Pro $TAG" \
+              --title "AuraPod Pro ${TAG}" \
               --notes-file "$NOTES_FILE" \
               --latest
           fi
