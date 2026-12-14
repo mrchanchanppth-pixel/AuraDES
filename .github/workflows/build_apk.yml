@@ -6,6 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build & Test Debug APK
@@ -37,3 +40,53 @@ jobs:
           name: AuraPodPro-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish GitHub Release with app-debug.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Built APK not found at $APK_PATH"
+            exit 1
+          fi
+
+          VERSION_NAME=""
+          RELEASE_NOTES=""
+          if [ -f version.json ]; then
+            VERSION_NAME=$(jq -r '.latestVersionName // empty' version.json)
+            RELEASE_NOTES=$(jq -r '.releaseNotes // empty' version.json)
+          fi
+
+          if [ -n "$VERSION_NAME" ]; then
+            TAG="v${VERSION_NAME#v}"
+          else
+            TAG="latest"
+          fi
+
+          if [ -z "$RELEASE_NOTES" ]; then
+            RELEASE_NOTES="Automated debug APK build from commit ${GITHUB_SHA::7}."
+          fi
+
+          NOTES_FILE="$(mktemp)"
+          printf '%s\n' "$RELEASE_NOTES" > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing GitHub Release: $TAG"
+            gh release edit "$TAG" \
+              --title "AuraPod Pro $TAG" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            echo "Creating new GitHub Release: $TAG"
+            gh release create "$TAG" "$APK_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "AuraPod Pro $TAG" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi
+
+          rm -f "$NOTES_FILE"
