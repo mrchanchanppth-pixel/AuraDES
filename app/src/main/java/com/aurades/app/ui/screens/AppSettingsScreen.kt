@@ -75,6 +75,7 @@ fun AppSettingsScreen(
     onOpenLanguage: () -> Unit,
     onToggleForceAacHd: (Boolean) -> Unit,
     onToggleBackgroundService: (Boolean) -> Unit,
+    onOpenAudioDiagnostics: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenHiddenUpdatePreview: () -> Unit,
     onResetOnboarding: () -> Unit
@@ -290,6 +291,14 @@ fun AppSettingsScreen(
                         }
                     }
                 }
+
+                IosHairlineDivider(startIndent = 16.dp)
+
+                IosSettingsRow(
+                    title = strings.audioDiagnosticsLabel,
+                    showChevron = true,
+                    onClick = onOpenAudioDiagnostics
+                )
 
                 IosHairlineDivider(startIndent = 16.dp)
 

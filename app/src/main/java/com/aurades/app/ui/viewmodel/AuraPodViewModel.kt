@@ -1,11 +1,24 @@
 package com.aurades.app.ui.viewmodel
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurades.app.BuildConfig
+import com.aurades.app.audio.AudioDiagnosticsSnapshot
 import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.AuraDiagnosticsLog
+import com.aurades.app.audio.DiagnosticLogEntry
+import com.aurades.app.audio.DiagnosticRingBuffer
+import com.aurades.app.audio.DumpDiscoveryDiagnostic
+import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.MicrophoneBoostEngine
+import com.aurades.app.audio.PermissionsBatteryDiagnostic
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
@@ -33,6 +46,7 @@ import com.aurades.app.service.FocusSoundService
 import com.aurades.app.service.FocusSoundStateHolder
 import com.aurades.app.service.SleepTimerService
 import com.aurades.app.service.SleepTimerStateHolder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +68,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
     val uiState: StateFlow<AuraPodUiState> = _uiState.asStateFlow()
+
+    private val _diagnosticsSnapshot = MutableStateFlow(AudioDiagnosticsSnapshot())
+    val diagnosticsSnapshot: StateFlow<AudioDiagnosticsSnapshot> = _diagnosticsSnapshot.asStateFlow()
+    val diagnosticsLogs: StateFlow<List<DiagnosticLogEntry>> = AuraDiagnosticsLog.entries
 
     private var downloadJob: Job? = null
     private var statusClearJob: Job? = null
@@ -727,6 +745,68 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             AuraAudioService.stop(context)
         }
         viewModelScope.launch { repository.setBackgroundService(enabled) }
+    }
+
+    fun refreshDiagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>().applicationContext
+            auraAudioEngine.verifyAndHealActiveSessions()
+
+            val adbCmd = DumpSessionDiscoverer.buildAdbGrantCommand(ctx.packageName)
+            val dumpGranted = DumpSessionDiscoverer.isDumpPermissionGranted(ctx)
+            val dumpResult = if (dumpGranted) {
+                DumpSessionDiscoverer.discoverActiveSessions(ctx).also { result ->
+                    auraAudioEngine.syncDumpDiscoveredSessions(result.sessions)
+                }
+            } else {
+                null
+            }
+
+            val (globalDiag, trackedSessions, virtDiag) = auraAudioEngine.collectDiagnostics()
+            val safeVolDiag = safeVolumeController.getDiagnosticsStatus()
+
+            val btGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(
+                    ctx,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ) == PackageManager.PERMISSION_GRANTED
+            val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    ctx,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            val batteryUnrestricted = try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+            } catch (_: Exception) {
+                false
+            }
+
+            val dumpAttachedCount = trackedSessions.count {
+                it.source == com.aurades.app.audio.SessionSource.DUMP_PLAYBACK_CALLBACK ||
+                    it.source == com.aurades.app.audio.SessionSource.DUMP_AUDIO_FLINGER ||
+                    it.source == com.aurades.app.audio.SessionSource.DUMP_AUDIO_SERVICE
+            }
+
+            _diagnosticsSnapshot.value = AudioDiagnosticsSnapshot(
+                refreshedAt = DiagnosticRingBuffer.currentTimestamp(),
+                globalSession0 = globalDiag,
+                dumpDiscovery = DumpDiscoveryDiagnostic(
+                    granted = dumpGranted,
+                    adbCommand = adbCmd,
+                    discoveredCount = dumpAttachedCount,
+                    lastStatus = dumpResult?.statusDetail.orEmpty()
+                ),
+                activeSessions = trackedSessions,
+                virtualizer = virtDiag,
+                safeVolume = safeVolDiag,
+                permissionsAndBattery = PermissionsBatteryDiagnostic(
+                    bluetoothGranted = btGranted,
+                    notificationsGranted = notifGranted,
+                    batteryUnrestricted = batteryUnrestricted
+                )
+            )
+        }
     }
 
     // --- Hardened GitHub Releases API Update Checker ---

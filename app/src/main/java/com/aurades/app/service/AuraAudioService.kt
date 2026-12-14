@@ -27,7 +27,10 @@ import androidx.core.content.ContextCompat
 import com.aurades.app.MainActivity
 import com.aurades.app.R
 import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.AuraDiagnosticsLog
+import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.SafeVolumeController
+import com.aurades.app.audio.SessionSource
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.UtilityHelpers
@@ -37,6 +40,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -55,11 +59,16 @@ class AuraAudioService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var routeReattachJob: Job? = null
+    private var dumpDiscoveryJob: Job? = null
+    private var periodicWatchdogJob: Job? = null
     private var monitorsRegistered: Boolean = false
     private var activeSoundMode: SoundMode = SoundMode.AI_ADAPTIVE
 
     @Volatile
     private var wasPlaybackActive: Boolean = false
+
+    @Volatile
+    private var lastDumpStatusLogged: String? = null
 
     private val audioManager: AudioManager by lazy {
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -92,10 +101,16 @@ class AuraAudioService : Service() {
 
             when (action) {
                 AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
-                    AuraAudioEngine.getInstance().attachAudioSession(sessionId)
+                    AuraDiagnosticsLog.info("SVC", "Broadcast OPEN session=$sessionId pkg=${packageName ?: "unknown"}")
+                    AuraAudioEngine.getInstance().attachAudioSession(
+                        audioSessionId = sessionId,
+                        packageName = packageName,
+                        source = SessionSource.BROADCAST
+                    )
                 }
 
                 AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    AuraDiagnosticsLog.info("SVC", "Broadcast CLOSE session=$sessionId pkg=${packageName ?: "unknown"}")
                     AuraAudioEngine.getInstance().detachAudioSession(sessionId)
                 }
             }
@@ -111,14 +126,17 @@ class AuraAudioService : Service() {
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            val isNowActive = !configs.isNullOrEmpty()
+            val snapshot = configs?.toList().orEmpty()
+            val isNowActive = snapshot.isNotEmpty()
             val justStarted = isNowActive && !wasPlaybackActive
             wasPlaybackActive = isNowActive
             if (justStarted) {
+                AuraDiagnosticsLog.info("PLAYBACK", "Active playback started (${snapshot.size} config(s))")
                 AuraAudioEngine.getInstance().onPlaybackStarted()
             } else if (isNowActive) {
                 AuraAudioEngine.getInstance().verifyAndHealActiveSessions()
             }
+            scheduleDumpSessionDiscovery(snapshot)
         }
     }
 
@@ -141,9 +159,11 @@ class AuraAudioService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        AuraDiagnosticsLog.info("SVC", "AuraAudioService started")
         ensureNotificationChannel()
         registerAudioMonitors()
         hydrateEnginesFromPrefs()
+        startPeriodicDumpWatchdog()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -190,9 +210,12 @@ class AuraAudioService : Service() {
     override fun onDestroy() {
         isRunning = false
         routeReattachJob?.cancel()
+        dumpDiscoveryJob?.cancel()
+        periodicWatchdogJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         unregisterAudioMonitors()
         serviceScope.cancel()
+        AuraDiagnosticsLog.info("SVC", "AuraAudioService stopped")
         super.onDestroy()
     }
 
@@ -235,6 +258,7 @@ class AuraAudioService : Service() {
                 if (activePlaybackNow) {
                     engine.onPlaybackStarted()
                 }
+                scheduleDumpSessionDiscovery(null)
 
                 SafeVolumeController.getInstance(applicationContext).updateConfig(
                     enabled = prefs.safeVolumeEnabled,
@@ -253,10 +277,53 @@ class AuraAudioService : Service() {
         routeReattachJob?.cancel()
         routeReattachJob = serviceScope.launch {
             delay(ROUTE_REATTACH_DEBOUNCE_MS)
+            AuraDiagnosticsLog.info("ROUTE", "Bluetooth audio route changed -> re-attaching sessions")
             val engine = AuraAudioEngine.getInstance()
             engine.reattachAllSessions()
             engine.verifyAndHealActiveSessions()
             SafeVolumeController.getInstance(applicationContext).enforceWithAbsoluteVolumeRetry()
+            scheduleDumpSessionDiscovery(null)
+        }
+    }
+
+    private fun scheduleDumpSessionDiscovery(configs: List<AudioPlaybackConfiguration>?) {
+        if (!DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)) return
+        dumpDiscoveryJob?.cancel()
+        dumpDiscoveryJob = serviceScope.launch(Dispatchers.IO) {
+            delay(DUMP_DISCOVERY_DEBOUNCE_MS)
+            runDumpDiscoveryPass(configs)
+        }
+    }
+
+    private fun startPeriodicDumpWatchdog() {
+        periodicWatchdogJob?.cancel()
+        periodicWatchdogJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(PERIODIC_WATCHDOG_INTERVAL_MS)
+                if (wasPlaybackActive) {
+                    AuraAudioEngine.getInstance().verifyAndHealActiveSessions()
+                    if (DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)) {
+                        runDumpDiscoveryPass(null)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runDumpDiscoveryPass(configs: List<AudioPlaybackConfiguration>?) {
+        val result = DumpSessionDiscoverer.discoverActiveSessions(
+            context = applicationContext,
+            configs = configs
+        )
+        if (!result.granted) return
+        AuraAudioEngine.getInstance().syncDumpDiscoveredSessions(result.sessions)
+        if (result.statusDetail != lastDumpStatusLogged) {
+            lastDumpStatusLogged = result.statusDetail
+            if (result.sessions.isNotEmpty()) {
+                AuraDiagnosticsLog.ok("DUMP", result.statusDetail)
+            } else {
+                AuraDiagnosticsLog.info("DUMP", result.statusDetail)
+            }
         }
     }
 
@@ -433,6 +500,8 @@ class AuraAudioService : Service() {
         private const val REQ_OPEN_APP = 301
         private const val REQ_REPOST_NOTIFICATION = 302
         private const val ROUTE_REATTACH_DEBOUNCE_MS = 350L
+        private const val DUMP_DISCOVERY_DEBOUNCE_MS = 250L
+        private const val PERIODIC_WATCHDOG_INTERVAL_MS = 4_000L
 
         const val ACTION_START = "com.aurades.app.action.AURA_AUDIO_DSP_START"
         const val ACTION_UPDATE_MODE = "com.aurades.app.action.AURA_AUDIO_DSP_UPDATE_MODE"

@@ -44,6 +44,7 @@ import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
 import com.aurades.app.ui.screens.AppSettingsScreen
+import com.aurades.app.ui.screens.AudioDiagnosticsScreen
 import com.aurades.app.ui.screens.BalanceAndCleanerScreen
 import com.aurades.app.ui.screens.ConnectedScreen
 import com.aurades.app.ui.screens.FocusSoundsScreen
@@ -69,6 +70,7 @@ object AuraRoutes {
     const val SETTINGS_FROM_HOME = "settings/home"
     const val SETTINGS_FROM_DEVICE = "settings/device"
     const val LANGUAGE = "settings_language"
+    const val AUDIO_DIAGNOSTICS = "settings_audio_diagnostics"
     const val TUNING_SUB_BASS = "tuning_sub_bass"
     const val TUNING_SURROUND = "tuning_surround"
     const val TUNING_VOCAL = "tuning_vocal"
@@ -503,6 +505,11 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     }
                                     viewModel.setBackgroundService(enabled)
                                 },
+                                onOpenAudioDiagnostics = {
+                                    navController.navigate(AuraRoutes.AUDIO_DIAGNOSTICS) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
                                 onOpenHiddenUpdatePreview = viewModel::openForceUpdatePreview,
                                 onResetOnboarding = {
@@ -520,6 +527,17 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 selectedLanguage = uiState.language,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(AuraRoutes.AUDIO_DIAGNOSTICS) {
+                            val diagnosticsSnapshot by viewModel.diagnosticsSnapshot.collectAsStateWithLifecycle()
+                            val diagnosticsLogs by viewModel.diagnosticsLogs.collectAsStateWithLifecycle()
+                            AudioDiagnosticsScreen(
+                                snapshot = diagnosticsSnapshot,
+                                logs = diagnosticsLogs,
+                                onBack = { navController.popBackStack() },
+                                onRefresh = viewModel::refreshDiagnostics
                             )
                         }
                     }

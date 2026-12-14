@@ -100,6 +100,36 @@ class SafeVolumeController private constructor(context: Context) {
     }
 
     /**
+     * Live status snapshot for Audio Engine Diagnostics Card #5.
+     */
+    fun getDiagnosticsStatus(): SafeVolumeDiagnostic {
+        return try {
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val minVol = audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+            val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val limitIdx = UtilityHelpers.calculateMaxAllowedVolumeIndex(
+                maxVolume = maxVol,
+                limitPercent = limitPercent,
+                minVolume = minVol
+            )
+            SafeVolumeDiagnostic(
+                enabled = enabled,
+                bluetoothRouted = isBluetoothAudioRouted(),
+                currentStep = currentVol,
+                maxStep = maxVol,
+                limitIndex = limitIdx,
+                limitPercent = limitPercent
+            )
+        } catch (_: Exception) {
+            SafeVolumeDiagnostic(
+                enabled = enabled,
+                bluetoothRouted = isBluetoothAudioRouted(),
+                limitPercent = limitPercent
+            )
+        }
+    }
+
+    /**
      * Enforces the volume cap immediately and schedules a short follow-up check (80 ms) so
      * Android 15 Bluetooth Absolute Volume / earbud touch-control steps never slip above the ceiling.
      */
