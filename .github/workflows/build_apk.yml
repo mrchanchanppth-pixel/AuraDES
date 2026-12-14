@@ -84,7 +84,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease
 
-      - name: Stage release APK and compute SHA-256
+      - name: Stage release APK
         id: apk
         run: |
           set -euo pipefail
@@ -98,9 +98,7 @@ jobs:
           fi
 
           cp "$SRC_APK" "$OUT_APK"
-          SHA256=$(sha256sum "$OUT_APK" | awk '{print $1}')
           echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
-          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_APK"
 
       - name: Upload release APK workflow artifact
@@ -116,28 +114,13 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
-          VERSION_NAME="${{ steps.version.outputs.version_name }}"
-          VERSION_CODE="${{ steps.version.outputs.version_code }}"
           APK_FILE="${{ steps.apk.outputs.apk_path }}"
-          SHA256="${{ steps.apk.outputs.sha256 }}"
 
-          PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v[0-9]' | grep -vx "$TAG" | head -n 1 || true)
           NOTES_FILE="$(mktemp)"
           {
-            echo "### AuraPod Pro ${TAG}"
-            echo ""
-            if [ -n "$PREV_TAG" ] && git merge-base --is-ancestor "$PREV_TAG" HEAD 2>/dev/null; then
-              git log "${PREV_TAG}..HEAD" --pretty=format:"• %s" --no-merges || true
-            else
-              git log -n 5 --pretty=format:"• %s" --no-merges || true
-            fi
-            echo ""
-            echo ""
-            echo "**Build Metadata**"
-            echo "- Version: \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
-            echo "- Commit: \`${GITHUB_SHA::7}\`"
-            echo "- Hardening: R8 obfuscation, resource shrinking, HTTPS-only OTA verification"
-            echo "- SHA-256: \`${SHA256}\`"
+            echo "• Bug fixes, UI polish, and audio performance improvements"
+            echo "• Improved update reliability and app stability"
+            echo "• Enhanced Spatial 3D and Sub-Bass tuning responsiveness"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then

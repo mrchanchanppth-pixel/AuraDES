@@ -1,6 +1,9 @@
 package com.aurades.app
 
 import com.aurades.app.data.UpdateManager
+import com.aurades.app.ui.i18n.EnglishStrings
+import com.aurades.app.ui.i18n.KhmerStrings
+import com.aurades.app.ui.screens.sanitizeReleaseNotes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -164,5 +167,57 @@ class UpdateManagerTest {
                 "https://release-assets.githubusercontent.com.evil.com/malware.apk"
             )
         )
+    }
+
+    @Test
+    fun sanitizeReleaseNotes_stripsMarkdownCommitVersionCodeAndSha256() {
+        val raw = """
+            ### AuraPod Pro v1.0.8
+
+            • **Audio Engine**: Improved `Spatial 3D` clarity
+            - Fixed Bluetooth reconnect stability
+
+            **Build Metadata**
+            - Version: `1.0.8` (versionCode `10008`)
+            - Commit: `39b9208`
+            - Hardening: R8 obfuscation, resource shrinking, HTTPS-only OTA verification
+            - SHA-256: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+            8b57e33b5cde4beafaeeedc10dde6217055411fd829211d32c912f4e2f4c8ac4
+        """.trimIndent()
+
+        val cleaned = sanitizeReleaseNotes(raw)
+        assertTrue(cleaned.contains("• Audio Engine: Improved Spatial 3D clarity"))
+        assertTrue(cleaned.contains("• Fixed Bluetooth reconnect stability"))
+        assertFalse(cleaned.contains("**"))
+        assertFalse(cleaned.contains("###"))
+        assertFalse(cleaned.contains("`"))
+        assertFalse(cleaned.contains("Commit", ignoreCase = true))
+        assertFalse(cleaned.contains("versionCode", ignoreCase = true))
+        assertFalse(cleaned.contains("SHA-256", ignoreCase = true))
+        assertFalse(cleaned.contains("e3b0c44298fc1c14"))
+        assertFalse(cleaned.contains("8b57e33b5cde4bea"))
+    }
+
+    @Test
+    fun sanitizeReleaseNotes_fallsBackWhenBlankOrMetadataOnly() {
+        val metadataOnly = """
+            ### AuraPod Pro v1.0.8
+            **Build Metadata**
+            - Version: `1.0.8` (versionCode `10008`)
+            - Commit: `39b9208`
+            - SHA-256: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+        """.trimIndent()
+
+        val cleaned = sanitizeReleaseNotes(metadataOnly)
+        assertEquals("• Bug fixes, UI polish, and audio performance improvements", cleaned)
+        assertEquals("• Bug fixes, UI polish, and audio performance improvements", sanitizeReleaseNotes("   "))
+    }
+
+    @Test
+    fun updateDialogStrings_useClearDownloadAndInstallLabels() {
+        assertEquals("Download Update", EnglishStrings.updateNowButton)
+        assertEquals("Install Now", EnglishStrings.installUpdateButton)
+        assertTrue(KhmerStrings.updateNowButton.isNotBlank())
+        assertTrue(KhmerStrings.installUpdateButton.isNotBlank())
     }
 }

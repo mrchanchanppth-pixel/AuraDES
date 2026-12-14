@@ -3,6 +3,7 @@ package com.aurades.app.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,12 +32,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.aurades.app.BuildConfig
+import com.aurades.app.R
 import com.aurades.app.data.UpdateDialogState
 import com.aurades.app.ui.components.IosPillButton
 import com.aurades.app.ui.i18n.LocalAppStrings
@@ -109,27 +113,33 @@ fun ForceUpdateDialog(
                         .padding(horizontal = 24.dp, vertical = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Glowing update badge
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        palette.accent,
-                                        palette.accent.copy(alpha = 0.65f)
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
+                    // Official AuraPod Pro app icon inside a sleek rounded square
+                    Surface(
+                        modifier = Modifier.size(72.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Black,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        shadowElevation = 8.dp
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp)
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_background),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = strings.appFullName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .scale(1.34f)
+                            )
+                        }
                     }
 
                     if (isPreview) {
@@ -229,8 +239,11 @@ fun ForceUpdateDialog(
                                 color = palette.textSecondary
                             )
                             Spacer(modifier = Modifier.height(6.dp))
+                            val cleanReleaseNotes = remember(info.releaseNotes) {
+                                sanitizeReleaseNotes(info.releaseNotes)
+                            }
                             Text(
-                                text = info.releaseNotes.ifBlank { "• Stability & performance improvements" },
+                                text = cleanReleaseNotes,
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp
@@ -337,7 +350,8 @@ fun ForceUpdateDialog(
                                 text = strings.grantInstallPermissionButton,
                                 onClick = onInstallOrGrantPermission,
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = palette.accent
+                                containerColor = palette.accent,
+                                contentPadding = PaddingValues(vertical = 15.dp)
                             )
                         }
 
@@ -374,7 +388,8 @@ fun ForceUpdateDialog(
                                     text = strings.installUpdateButton,
                                     onClick = onInstallOrGrantPermission,
                                     modifier = Modifier.fillMaxWidth(),
-                                    containerColor = IosColors.IosGreen
+                                    containerColor = IosColors.IosGreen,
+                                    contentPadding = PaddingValues(vertical = 15.dp)
                                 )
                             }
                         }
@@ -391,7 +406,8 @@ fun ForceUpdateDialog(
                                 text = strings.retryDownloadButton,
                                 onClick = onUpdateNow,
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = palette.accent
+                                containerColor = palette.accent,
+                                contentPadding = PaddingValues(vertical = 15.dp)
                             )
                         }
 
@@ -412,6 +428,64 @@ fun ForceUpdateDialog(
                 }
             }
         }
+    }
+}
+
+private val SHA256_HEX_REGEX = Regex("""\b[0-9a-fA-F]{32,64}\b""")
+private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)\]\(([^)]+)\)""")
+private val MARKDOWN_HEADER_REGEX = Regex("""^\s{0,3}#{1,6}\s*""")
+private val BULLET_PREFIX_REGEX = Regex("""^\s*[-*+•]\s+""")
+private val RELEASE_TITLE_HEADER_REGEX = Regex(
+    """^(?:[-*+•]\s*)?(?:AuraPod\s*Pro(?:\s+v?\d+(?:\.\d+)*)?|Build\s+Metadata|What'?s\s+New)\s*:?$""",
+    RegexOption.IGNORE_CASE
+)
+private val METADATA_LINE_REGEX = Regex(
+    """^\s*(?:[-*+•]\s*)?(?:build\s+metadata\b|sha-?256\b|commit\s*(?::|[0-9a-f]{7,40}\b)|version\s*:|versioncode\b|hardening\s*:).*$""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun sanitizeReleaseNotes(rawNotes: String): String {
+    val cleanedLines = rawNotes
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .lineSequence()
+        .map { line ->
+            MARKDOWN_LINK_REGEX.replace(line, "$1")
+                .replace(MARKDOWN_HEADER_REGEX, "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .replace(Regex("""\s{2,}"""), " ")
+                .trim()
+        }
+        .filter { line ->
+            if (line.isBlank()) return@filter false
+            if (RELEASE_TITLE_HEADER_REGEX.matches(line)) return@filter false
+            if (METADATA_LINE_REGEX.matches(line)) return@filter false
+            if (line.contains("sha-256", ignoreCase = true) ||
+                line.contains("sha256", ignoreCase = true) ||
+                line.contains("versionCode", ignoreCase = true)
+            ) {
+                return@filter false
+            }
+            if (SHA256_HEX_REGEX.containsMatchIn(line)) return@filter false
+            true
+        }
+        .map { line ->
+            if (BULLET_PREFIX_REGEX.containsMatchIn(line)) {
+                "• " + line.replaceFirst(BULLET_PREFIX_REGEX, "").trim()
+            } else {
+                "• $line"
+            }
+        }
+        .filter { it != "•" && it.isNotBlank() }
+        .distinct()
+        .toList()
+
+    return if (cleanedLines.isEmpty()) {
+        "• Bug fixes, UI polish, and audio performance improvements"
+    } else {
+        cleanedLines.joinToString(separator = "\n")
     }
 }
 
