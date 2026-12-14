@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-29,0a29,29 0,1 1,58 0a29,29 0,1 1,-58 0"
+        android:strokeWidth="1.8"
+        android:strokeColor="#660A84FF" />
+    <!-- Silicone ear tip -->
+    <path
+        android:fillColor="#3A3A3C"
+        android:pathData="M62,38 C68,38 72,42 72,47.5 C72,53 68,57 62,57 C58,57 56,53 56,47.5 C56,42 58,38 62,38 Z" />
+    <!-- Main earbud housing -->
+    <path
+        android:fillColor="#F2F2F7"
+        android:pathData="M48,34 C56.5,34 62,39.5 62,47.5 C62,53.5 58,58.5 53,60 L53,73 C53,76.5 50.2,79 47,79 C43.8,79 41,76.5 41,73 L41,53 C38,50.5 36.5,47.2 36.5,43.5 C36.5,37.8 41.5,34 48,34 Z" />
+    <!-- Stem dark accent -->
+    <path
+        android:fillColor="#0A84FF"
+        android:pathData="M45.5,51 L48.5,51 C49.3,51 50,51.7 50,52.5 L50,69.5 C50,70.3 49.3,71 48.5,71 L45.5,71 C44.7,71 44,70.3 44,69.5 L44,52.5 C44,51.7 44.7,51 45.5,51 Z" />
+</vector>
