@@ -109,6 +109,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     if (_uiState.value.autoConnect) {
                         applyCurrentDspTuning()
                     }
+                    // Freshly bind Global Session 0 + all active sessions to the newly connected Bluetooth A2DP mix
+                    auraAudioEngine.reattachAllSessions()
                     auraAudioEngine.verifyAndHealActiveSessions()
                     safeVolumeController.enforceWithAbsoluteVolumeRetry()
                     if (_uiState.value.backgroundService) {

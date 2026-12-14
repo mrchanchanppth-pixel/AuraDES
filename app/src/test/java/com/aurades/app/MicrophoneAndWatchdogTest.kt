@@ -1,12 +1,19 @@
 package com.aurades.app
 
 import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.AuraDspTuning
 import com.aurades.app.audio.MicrophoneDspProcessor
+import com.aurades.app.audio.MultiSessionRegistry
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.PersistedPrefs
+import com.aurades.app.data.SoundMode
+import com.aurades.app.data.SubBassPreset
+import com.aurades.app.data.SurroundPreset
+import com.aurades.app.data.VocalPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -264,6 +271,132 @@ class MicrophoneAndWatchdogTest {
                 virtualizerHasControl = false
             )
         )
+
+        // Healthy Global Mix fallback mode (Equalizer + BassBoost + Virtualizer, dpExists = false) -> no reattach
+        assertFalse(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = false,
+                dpEnabled = false,
+                dpHasControl = false,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true,
+                virtualizerHasControl = true,
+                usingLegacyFallback = true,
+                fallbackEqExists = true,
+                fallbackEqEnabled = true,
+                fallbackEqHasControl = true
+            )
+        )
+
+        // Fallback Equalizer lost control -> must reattach
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = false,
+                dpEnabled = false,
+                dpHasControl = false,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = true,
+                virtualizerHasControl = true,
+                usingLegacyFallback = true,
+                fallbackEqExists = true,
+                fallbackEqEnabled = true,
+                fallbackEqHasControl = false
+            )
+        )
+    }
+
+    @Test
+    fun multiSessionRegistry_preservesGlobalSession0AlongsideSpotifyAndRefusesGlobalDetach() {
+        val registry = MultiSessionRegistry<String>()
+
+        // Attach Global Session 0 (YouTube, TikTok, Telegram, Browsers)
+        assertNull(registry.put(MultiSessionRegistry.GLOBAL_OUTPUT_MIX_SESSION, "global_mix_0"))
+
+        // Attach Spotify session 42 and another player session 77 -> Global Session 0 untouched
+        assertNull(registry.put(42, "spotify_42"))
+        assertNull(registry.put(77, "media_77"))
+
+        assertEquals(3, registry.size())
+        assertEquals("global_mix_0", registry.get(0))
+        assertEquals("spotify_42", registry.get(42))
+        assertEquals("media_77", registry.get(77))
+        assertEquals(setOf(0, 42, 77), registry.sessionIdsSnapshot().toSet())
+
+        // Attempting to detach Global Session 0 via detachNonGlobal is strictly ignored
+        assertNull(registry.detachNonGlobal(0))
+        assertTrue("Global Session 0 must stay permanently active", registry.contains(0))
+
+        // Detaching Spotify session 42 leaves Global Session 0 and 77 intact
+        assertEquals("spotify_42", registry.detachNonGlobal(42))
+        assertFalse(registry.contains(42))
+        assertTrue(registry.contains(0))
+        assertTrue(registry.contains(77))
+        assertEquals(2, registry.size())
+    }
+
+    @Test
+    fun globalFallbackPolicyAndHardwareEqInterpolation_mapAirPodsPro3CurveCleanly() {
+        // Primary DynamicsProcessing healthy -> do NOT fall back
+        assertFalse(
+            AuraAudioEngine.shouldEngageGlobalFallback(
+                dpCreated = true,
+                dpApplySucceeded = true,
+                dpEnabled = true,
+                dpHasControl = true
+            )
+        )
+        // Any OEM Android 15 rejection (null, apply fail, disabled, or no control) -> engage fallback
+        assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(false, false, false, false))
+        assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, false, true, true))
+        assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, false, true))
+        assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, true, false))
+
+        // Map AirPods Pro 3 AI Adaptive 10-band curve onto a typical 5-band Android OEM Equalizer
+        val aiProfile = AuraDspTuning.resolveProfile(
+            soundMode = SoundMode.AI_ADAPTIVE,
+            subBassPercent = 85,
+            surroundPercent = 75,
+            vocalPercent = 62
+        )
+        val band60Hz = AuraDspTuning.interpolateGainDbAtFrequency(aiProfile.preEqGainsDb, 60f)
+        val band230Hz = AuraDspTuning.interpolateGainDbAtFrequency(aiProfile.preEqGainsDb, 230f)
+        val band910Hz = AuraDspTuning.interpolateGainDbAtFrequency(aiProfile.preEqGainsDb, 910f)
+        val band3600Hz = AuraDspTuning.interpolateGainDbAtFrequency(aiProfile.preEqGainsDb, 3600f)
+        val band14000Hz = AuraDspTuning.interpolateGainDbAtFrequency(aiProfile.preEqGainsDb, 14000f)
+
+        assertTrue("60 Hz fallback band should preserve deep AirPods Pro 3 bass ($band60Hz)", band60Hz > 7.0f)
+        assertTrue("230 Hz fallback band should preserve mud-cut ($band230Hz)", band230Hz < -2.5f)
+        assertEquals(0.0f, band910Hz, 0.05f)
+        assertTrue("3.6 kHz fallback band should preserve warm vocal presence ($band3600Hz)", band3600Hz > 2.0f)
+        assertTrue("14 kHz fallback band should stay fatigue-free smooth ($band14000Hz)", band14000Hz in -1.0f..0.5f)
+
+        // Millibel conversion clamps cleanly to hardware bounds
+        assertEquals(740.toShort(), AuraDspTuning.gainDbToMillibels(7.4f, (-1500).toShort(), 1500.toShort()))
+        assertEquals(1000.toShort(), AuraDspTuning.gainDbToMillibels(12.0f, (-1000).toShort(), 1000.toShort()))
+        assertEquals((-1000).toShort(), AuraDspTuning.gainDbToMillibels(-12.0f, (-1000).toShort(), 1000.toShort()))
+
+        // BassBoost fallback strength: 0 when flat Natural, strong & distortion-safe in AI Adaptive / 3D Spatial / Max Thump
+        val naturalFlat = AuraDspTuning.resolveProfile(
+            soundMode = SoundMode.NATURAL,
+            subBassPercent = SubBassPreset.OFF.targetPercent,
+            surroundPercent = 0,
+            vocalPercent = VocalPreset.NATURAL.targetPercent
+        )
+        assertEquals(0.toShort(), AuraDspTuning.calculateFallbackBassBoostStrength(naturalFlat))
+
+        val aiBassStrength = AuraDspTuning.calculateFallbackBassBoostStrength(aiProfile)
+        assertTrue("AI Adaptive fallback BassBoost ($aiBassStrength) should be active and punchy", aiBassStrength in 450..600)
+
+        val maxThump = AuraDspTuning.resolveProfile(
+            soundMode = SoundMode.NATURAL,
+            subBassPercent = SubBassPreset.MAX_THUMP.targetPercent,
+            surroundPercent = SurroundPreset.NATURAL.targetPercent,
+            vocalPercent = VocalPreset.NATURAL.targetPercent
+        )
+        val maxStrength = AuraDspTuning.calculateFallbackBassBoostStrength(maxThump)
+        assertTrue("Max Thump BassBoost ($maxStrength) should stay capped <= 850", maxStrength in 750..850)
     }
 
     @Test

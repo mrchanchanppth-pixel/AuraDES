@@ -58,6 +58,9 @@ class AuraAudioService : Service() {
     private var monitorsRegistered: Boolean = false
     private var activeSoundMode: SoundMode = SoundMode.AI_ADAPTIVE
 
+    @Volatile
+    private var wasPlaybackActive: Boolean = false
+
     private val audioManager: AudioManager by lazy {
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -108,7 +111,12 @@ class AuraAudioService : Service() {
 
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
-            if (!configs.isNullOrEmpty()) {
+            val isNowActive = !configs.isNullOrEmpty()
+            val justStarted = isNowActive && !wasPlaybackActive
+            wasPlaybackActive = isNowActive
+            if (justStarted) {
+                AuraAudioEngine.getInstance().onPlaybackStarted()
+            } else if (isNowActive) {
                 AuraAudioEngine.getInstance().verifyAndHealActiveSessions()
             }
         }
@@ -218,6 +226,15 @@ class AuraAudioService : Service() {
                     surroundPercent = effectiveSurround,
                     vocalPercent = effectiveVocal
                 )
+                val activePlaybackNow = try {
+                    audioManager.activePlaybackConfigurations.isNotEmpty()
+                } catch (_: Exception) {
+                    false
+                }
+                wasPlaybackActive = activePlaybackNow
+                if (activePlaybackNow) {
+                    engine.onPlaybackStarted()
+                }
 
                 SafeVolumeController.getInstance(applicationContext).updateConfig(
                     enabled = prefs.safeVolumeEnabled,

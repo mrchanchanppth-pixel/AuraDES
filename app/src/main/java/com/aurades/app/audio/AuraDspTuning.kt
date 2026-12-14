@@ -5,6 +5,7 @@ import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.VocalPreset
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /**
@@ -84,6 +85,7 @@ object AuraDspTuning {
     const val EQ_BAND_COUNT = 10
     const val MBC_BAND_COUNT = 3
     const val MAX_VIRTUALIZER_STRENGTH = 1000
+    const val MAX_FALLBACK_BASS_BOOST_STRENGTH = 850
     const val AI_ADAPTIVE_VIRTUALIZER_STRENGTH = 500
     const val SPATIAL_CINEMA_VIRTUALIZER_STRENGTH = 800
 
@@ -360,6 +362,57 @@ object AuraDspTuning {
             }
         }
         return MAX_VIRTUALIZER_STRENGTH
+    }
+
+    /**
+     * Interpolates a 10-band EQ curve at an arbitrary hardware Equalizer band center frequency (Hz)
+     * in log-frequency space so legacy Global Output Mix Equalizer fallback (e.g., 5-band OEM EQ)
+     * preserves the AirPods Pro 3 signature cleanly.
+     */
+    fun interpolateGainDbAtFrequency(gainsDb10Band: FloatArray, frequencyHz: Float): Float {
+        if (gainsDb10Band.isEmpty()) return 0f
+        val centers = EQ_CENTER_FREQUENCIES_HZ
+        val lastIdx = minOf(gainsDb10Band.lastIndex, centers.lastIndex)
+        if (frequencyHz <= centers[0]) return gainsDb10Band[0].coerceIn(MIN_EQ_GAIN_DB, MAX_EQ_GAIN_DB)
+        if (frequencyHz >= centers[lastIdx]) return gainsDb10Band[lastIdx].coerceIn(MIN_EQ_GAIN_DB, MAX_EQ_GAIN_DB)
+
+        val targetLog = ln(frequencyHz.toDouble())
+        for (i in 0 until lastIdx) {
+            val f0 = centers[i]
+            val f1 = centers[i + 1]
+            if (frequencyHz in f0..f1) {
+                val log0 = ln(f0.toDouble())
+                val log1 = ln(f1.toDouble())
+                val t = if (log1 > log0) ((targetLog - log0) / (log1 - log0)).toFloat() else 0f
+                val interpolated = gainsDb10Band[i] + (gainsDb10Band[i + 1] - gainsDb10Band[i]) * t
+                return interpolated.coerceIn(MIN_EQ_GAIN_DB, MAX_EQ_GAIN_DB)
+            }
+        }
+        return 0f
+    }
+
+    /**
+     * Converts dB gain to Android Equalizer millibels clamped to the device's [minLevelMb]..[maxLevelMb].
+     */
+    fun gainDbToMillibels(gainDb: Float, minLevelMb: Short, maxLevelMb: Short): Short {
+        val low = minOf(minLevelMb.toInt(), maxLevelMb.toInt())
+        val high = maxOf(minLevelMb.toInt(), maxLevelMb.toInt())
+        return (gainDb * 100f).roundToInt().coerceIn(low, high).toShort()
+    }
+
+    /**
+     * Computes Android BassBoost strength (0..850) for the Global Output Mix fallback stack from
+     * the profile's 32 Hz / 64 Hz sub-bass boost, returning 0 when flat.
+     */
+    fun calculateFallbackBassBoostStrength(profile: AuraDspProfile): Short {
+        val bass32 = profile.preEqGainsDb.getOrElse(BAND_32_HZ) { 0f }
+        val bass64 = profile.preEqGainsDb.getOrElse(BAND_64_HZ) { 0f }
+        val avgSubBassDb = (bass32 + bass64) * 0.5f
+        if (avgSubBassDb <= 0.25f) return 0
+        val ratio = (avgSubBassDb / MAX_EQ_GAIN_DB).coerceIn(0f, 1f)
+        return (ratio * MAX_FALLBACK_BASS_BOOST_STRENGTH).roundToInt()
+            .coerceIn(0, MAX_FALLBACK_BASS_BOOST_STRENGTH)
+            .toShort()
     }
 
     private fun interpolateCurve(anchors: List<CurveAnchor>, percent: Int): FloatArray {
