@@ -1,10 +1,14 @@
 package com.aurades.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,31 +26,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -59,6 +65,64 @@ import androidx.compose.ui.unit.sp
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
 
+/**
+ * Native Apple iOS push-navigation top bar with "< Back" label, centered title,
+ * optional trailing action, and Khmer-safe vertical clearance.
+ */
+@Composable
+fun IosNavigationBar(
+    title: String,
+    backLabel: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    showBottomDivider: Boolean = true,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            IosBackButton(
+                label = backLabel,
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .widthIn(max = 128.dp)
+            )
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 104.dp)
+            )
+
+            if (trailingAction != null) {
+                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                    trailingAction()
+                }
+            }
+        }
+
+        if (showBottomDivider) {
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = IosColors.Divider
+            )
+        }
+    }
+}
+
 @Composable
 fun IosSectionHeader(
     text: String,
@@ -69,10 +133,23 @@ fun IosSectionHeader(
         style = MaterialTheme.typography.labelSmall.copy(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            letterSpacing = 0.7.sp
+            letterSpacing = 0.6.sp
         ),
         color = LocalAuraPalette.current.textSecondary,
         modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+fun IosSectionFooter(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+        color = LocalAuraPalette.current.textSecondary,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
     )
 }
 
@@ -110,6 +187,7 @@ fun IosToggleSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     checkedTrackColor: Color = IosColors.IosGreen
 ) {
     val trackColor by animateColorAsState(
@@ -133,6 +211,7 @@ fun IosToggleSwitch(
             .clip(CircleShape)
             .background(trackColor)
             .clickable(
+                enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onCheckedChange(!checked) },
@@ -157,12 +236,21 @@ fun IosSettingsRow(
     valueText: String? = null,
     titleColor: Color = Color.White,
     showChevron: Boolean = false,
+    enabled: Boolean = true,
+    isLockedByAi: Boolean = false,
+    animateValueChanges: Boolean = false,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
     val palette = LocalAuraPalette.current
-    val clickableModifier = if (onClick != null) {
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.45f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "settingsRowAlpha"
+    )
+
+    val clickableModifier = if (onClick != null && enabled) {
         modifier.clickable(onClick = onClick)
     } else {
         modifier
@@ -171,6 +259,7 @@ fun IosSettingsRow(
     Row(
         modifier = clickableModifier
             .fillMaxWidth()
+            .alpha(contentAlpha)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -195,14 +284,14 @@ fun IosSettingsRow(
                     fontSize = 15.5.sp
                 ),
                 color = titleColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -215,16 +304,40 @@ fun IosSettingsRow(
             trailingContent()
         } else {
             if (!valueText.isNullOrEmpty()) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.width(10.dp))
+                if (animateValueChanges) {
+                    AnimatedContent(
+                        targetState = valueText,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "rowValueCrossfade"
+                    ) { animatedVal ->
+                        Text(
+                            text = animatedVal,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                            color = if (isLockedByAi) palette.accent else palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            if (showChevron) {
+            if (isLockedByAi) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = IosColors.TextTertiary,
+                    modifier = Modifier.size(15.dp)
+                )
+            } else if (showChevron) {
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -237,6 +350,71 @@ fun IosSettingsRow(
     }
 }
 
+/**
+ * Apple-style checkmark preset option row for full-screen tuning and language sub-pages.
+ */
+@Composable
+fun IosCheckmarkOptionRow(
+    title: String,
+    subtitle: String? = null,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalAuraPalette.current
+    val titleColor by animateColorAsState(
+        targetValue = if (selected) palette.accent else Color.White,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "checkmarkRowTitleColor"
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 15.5.sp
+                ),
+                color = titleColor
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Box(
+            modifier = Modifier.size(22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Spring-animated 3-tab Apple iOS sliding segmented control with Khmer-safe vertical height.
+ */
 @Composable
 fun IosSlidingSegmentedControl(
     options: List<String>,
@@ -248,10 +426,10 @@ fun IosSlidingSegmentedControl(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(44.dp)
+            .clip(RoundedCornerShape(11.dp))
             .background(IosColors.CardSurface)
-            .border(0.6.dp, IosColors.Divider, RoundedCornerShape(10.dp))
+            .border(0.6.dp, IosColors.Divider, RoundedCornerShape(11.dp))
             .padding(3.dp)
     ) {
         val segmentWidth = maxWidth / count
@@ -264,7 +442,7 @@ fun IosSlidingSegmentedControl(
             label = "segmentedIndicator"
         )
 
-        // Subtle vertical dividers between unselected items (authentic iOS detail)
+        // Subtle vertical dividers between unselected items
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -277,7 +455,7 @@ fun IosSlidingSegmentedControl(
                 Box(
                     modifier = Modifier
                         .width(0.8.dp)
-                        .height(16.dp)
+                        .height(18.dp)
                         .background(
                             if (hideDivider) Color.Transparent
                             else IosColors.Divider.copy(alpha = 0.9f)
@@ -287,14 +465,14 @@ fun IosSlidingSegmentedControl(
             Spacer(modifier = Modifier.weight(1f))
         }
 
-        // Sliding active pill
+        // Sliding active capsule
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .shadow(elevation = 2.dp, shape = RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
+                .shadow(elevation = 2.dp, shape = RoundedCornerShape(8.5.dp))
+                .clip(RoundedCornerShape(8.5.dp))
                 .background(IosColors.SegmentedThumb)
         )
 
@@ -315,11 +493,12 @@ fun IosSlidingSegmentedControl(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.5.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { onOptionSelected(index) },
+                        ) { onOptionSelected(index) }
+                        .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -348,12 +527,13 @@ fun IosPillButton(
     borderColor: Color? = null,
     isLoading: Boolean = false,
     enabled: Boolean = true,
+    minWidth: Dp = Dp.Unspecified,
     contentPadding: PaddingValues = PaddingValues(horizontal = 22.dp, vertical = 14.dp)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        targetValue = if (isPressed && enabled && !isLoading) 0.96f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -361,8 +541,14 @@ fun IosPillButton(
         label = "pillScale"
     )
 
+    val baseModifier = if (minWidth != Dp.Unspecified) {
+        modifier.widthIn(min = minWidth)
+    } else {
+        modifier
+    }
+
     Surface(
-        modifier = modifier
+        modifier = baseModifier
             .scale(scale)
             .clip(CircleShape)
             .clickable(
@@ -379,23 +565,29 @@ fun IosPillButton(
             modifier = Modifier.padding(contentPadding),
             contentAlignment = Alignment.Center
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = contentColor,
-                    strokeWidth = 2.dp
-                )
-            } else {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.5.sp
-                    ),
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            AnimatedContent(
+                targetState = isLoading,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "pillLoadingState"
+            ) { loading ->
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = contentColor,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        ),
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -427,7 +619,9 @@ fun IosBackButton(
                 fontWeight = FontWeight.Normal,
                 fontSize = 16.sp
             ),
-            color = accent
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -451,39 +645,4 @@ fun IosSlider(
             inactiveTrackColor = IosColors.SegmentedThumb
         )
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun IosModalSheet(
-    onDismissRequest: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        containerColor = IosColors.CardSurface,
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        scrimColor = Color.Black.copy(alpha = 0.65f),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .width(38.dp)
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF48484A))
-            )
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            content = content
-        )
-    }
 }

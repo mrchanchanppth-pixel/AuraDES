@@ -1,5 +1,9 @@
 package com.aurades.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
@@ -64,7 +69,7 @@ fun ScanningScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 8.dp),
+                .padding(top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -93,12 +98,12 @@ fun ScanningScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Pulsing radar + dimmed wireless earbud silhouette
+            // Smooth dual-ripple radar around dimmed earbud silhouette
             ScanningRadarEarbud(
                 accentColor = palette.accent,
-                size = 240.dp
+                size = 232.dp
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -117,9 +122,10 @@ fun ScanningScreen(
 
             Text(
                 text = strings.openCaseSubtitle,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -130,21 +136,27 @@ fun ScanningScreen(
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
-                    color = palette.textSecondary,
+                    color = if (uiState.isConnecting) palette.accent else palette.textSecondary,
                     trackColor = IosColors.Divider,
                     strokeWidth = 1.6.dp
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (uiState.isConnecting) strings.connecting else strings.scanningForDevices,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = palette.textSecondary
-                )
+                AnimatedContent(
+                    targetState = uiState.isConnecting,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "scanningStatusLabel"
+                ) { connecting ->
+                    Text(
+                        text = if (connecting) strings.connecting else strings.scanningForDevices,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = if (connecting) palette.accent else palette.textSecondary
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(34.dp))
+            Spacer(modifier = Modifier.height(32.dp))
 
-            // PAIRED DEVICES grouped card
+            // PAIRED DEVICES card
             Column(modifier = Modifier.fillMaxWidth()) {
                 IosSectionHeader(text = strings.pairedDevicesHeader)
 
@@ -169,24 +181,29 @@ fun ScanningScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 16.sp
                                 ),
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "${strings.lastPairedPrefix} ${uiState.deviceMac}",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = palette.textSecondary
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
                         IosPillButton(
                             text = strings.connect,
                             onClick = onConnectClick,
                             containerColor = palette.accent,
                             isLoading = uiState.isConnecting,
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)
+                            minWidth = 96.dp,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -195,14 +212,15 @@ fun ScanningScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Bottom "Preview Demo Mode" dark translucent pill button
+        // Subtle secondary pill button for offline UI testing
         IosPillButton(
             text = strings.previewDemoMode,
             onClick = onPreviewDemoClick,
-            containerColor = IosColors.CardSurface,
-            contentColor = Color.White,
-            borderColor = Color(0xFF3A3A3C),
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 13.dp),
+            containerColor = Color(0xFF141416),
+            contentColor = Color(0xFFE5E5EA),
+            borderColor = IosColors.Divider,
+            enabled = !uiState.isConnecting,
+            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 12.dp),
             modifier = Modifier.padding(bottom = 24.dp)
         )
     }

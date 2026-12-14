@@ -43,20 +43,53 @@ enum class SoundMode(val id: String) {
     }
 }
 
-enum class AudioPreset(
-    val id: String,
-    val subBass: Int,
-    val surroundWidth: Int,
-    val vocalClarity: Int
-) {
-    AUTO("auto", subBass = 72, surroundWidth = 68, vocalClarity = 62),
-    PHONK_VANNDA("phonk_vannda", subBass = 85, surroundWidth = 75, vocalClarity = 60),
-    WEEKND_3D("weeknd_3d", subBass = 74, surroundWidth = 92, vocalClarity = 68),
-    VOCAL_JIMEE("vocal_jimee", subBass = 52, surroundWidth = 56, vocalClarity = 88);
+enum class SubBassPreset(val id: String, val targetPercent: Int) {
+    OFF("off", 0),
+    BALANCED("balanced", 35),
+    PUNCHY("punchy", 68),
+    DEEP_BASS("deep_bass", 85),
+    MAX_THUMP("max_thump", 100);
 
     companion object {
-        fun fromId(id: String?): AudioPreset =
-            entries.firstOrNull { it.id == id } ?: PHONK_VANNDA
+        fun fromPercent(percent: Int): SubBassPreset = when {
+            percent <= 10 -> OFF
+            percent < 50 -> BALANCED
+            percent < 77 -> PUNCHY
+            percent < 95 -> DEEP_BASS
+            else -> MAX_THUMP
+        }
+    }
+}
+
+enum class SurroundPreset(val id: String, val targetPercent: Int) {
+    STUDIO("studio", 20),
+    NATURAL("natural", 50),
+    WIDE("wide", 75),
+    CINEMA_3D("cinema_3d", 92);
+
+    companion object {
+        fun fromPercent(percent: Int): SurroundPreset = when {
+            percent < 35 -> STUDIO
+            percent < 65 -> NATURAL
+            percent < 85 -> WIDE
+            else -> CINEMA_3D
+        }
+    }
+}
+
+enum class VocalPreset(val id: String, val targetPercent: Int) {
+    WARM("warm", 25),
+    NATURAL("natural", 48),
+    ENHANCED("enhanced", 68),
+    STUDIO_CRISP("studio_crisp", 90);
+
+    companion object {
+        fun fromPercent(percent: Int): VocalPreset = when {
+            percent < 35 -> WARM
+            percent < 60 -> NATURAL
+            percent < 82 -> ENHANCED
+            else -> STUDIO_CRISP
+        }
     }
 }
 
@@ -65,40 +98,35 @@ enum class AiGenreProfile(
     val label: String,
     val subBass: Int,
     val surroundWidth: Int,
-    val vocalClarity: Int,
-    val linkedPreset: AudioPreset
+    val vocalClarity: Int
 ) {
     PHONK_VANNDA(
         id = "phonk_vannda",
         label = "Phonk / VannDa",
         subBass = 85,
         surroundWidth = 75,
-        vocalClarity = 60,
-        linkedPreset = AudioPreset.PHONK_VANNDA
+        vocalClarity = 62
     ),
     WEEKND_3D(
         id = "weeknd_3d",
         label = "3D Weeknd",
-        subBass = 74,
+        subBass = 72,
         surroundWidth = 92,
-        vocalClarity = 68,
-        linkedPreset = AudioPreset.WEEKND_3D
+        vocalClarity = 68
     ),
     VOCAL_JIMEE(
         id = "vocal_jimee",
         label = "Vocal / Ji Mee",
-        subBass = 52,
-        surroundWidth = 56,
-        vocalClarity = 88,
-        linkedPreset = AudioPreset.VOCAL_JIMEE
+        subBass = 42,
+        surroundWidth = 54,
+        vocalClarity = 88
     ),
     NIGHT_SYNTH(
         id = "night_synth",
         label = "Spatial Chill",
-        subBass = 66,
+        subBass = 64,
         surroundWidth = 84,
-        vocalClarity = 72,
-        linkedPreset = AudioPreset.AUTO
+        vocalClarity = 72
     );
 
     fun next(): AiGenreProfile {
@@ -107,10 +135,10 @@ enum class AiGenreProfile(
     }
 }
 
-enum class MicBoostMode(val id: String) {
-    NORMAL("normal"),
-    CLEAR_VOICE("clear_voice"),
-    OUTDOOR_ENC("outdoor_enc");
+enum class MicBoostMode(val id: String, val defaultGain: Int) {
+    NORMAL("normal", 50),
+    CLEAR_VOICE("clear_voice", 72),
+    OUTDOOR_ENC("outdoor_enc", 90);
 
     companion object {
         fun fromId(id: String?): MicBoostMode =
@@ -182,12 +210,12 @@ data class PersistedPrefs(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val deviceName: String = DEFAULT_DEVICE_NAME,
     val soundMode: SoundMode = SoundMode.AI_ADAPTIVE,
-    val aiAutoTune: Boolean = true,
-    val selectedPreset: AudioPreset = AudioPreset.PHONK_VANNDA,
+    val lastManualSoundMode: SoundMode = SoundMode.SPATIAL_3D,
     val subBass: Int = 85,
     val surroundWidth: Int = 75,
-    val vocalClarity: Int = 60,
+    val vocalClarity: Int = 62,
     val micBoostMode: MicBoostMode = MicBoostMode.CLEAR_VOICE,
+    val micGain: Int = 72,
     val sidetoneEnabled: Boolean = false,
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
@@ -213,17 +241,152 @@ data class AuraPodUiState(
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
     val soundMode: SoundMode = SoundMode.AI_ADAPTIVE,
+    val lastManualSoundMode: SoundMode = SoundMode.SPATIAL_3D,
     val aiAutoTune: Boolean = true,
     val activeAiGenre: AiGenreProfile = AiGenreProfile.PHONK_VANNDA,
-    val selectedPreset: AudioPreset = AudioPreset.PHONK_VANNDA,
     val subBass: Int = 85,
     val surroundWidth: Int = 75,
-    val vocalClarity: Int = 60,
+    val vocalClarity: Int = 62,
+    val naturalSubBass: Int = SubBassPreset.BALANCED.targetPercent,
+    val naturalSurroundWidth: Int = SurroundPreset.NATURAL.targetPercent,
+    val naturalVocalClarity: Int = VocalPreset.NATURAL.targetPercent,
+    val spatialSubBass: Int = SubBassPreset.PUNCHY.targetPercent,
+    val spatialSurroundWidth: Int = SurroundPreset.CINEMA_3D.targetPercent,
+    val spatialVocalClarity: Int = VocalPreset.ENHANCED.targetPercent,
     val micBoostMode: MicBoostMode = MicBoostMode.CLEAR_VOICE,
+    val micGain: Int = MicBoostMode.CLEAR_VOICE.defaultGain,
     val sidetoneEnabled: Boolean = false,
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
     val updateDialogState: UpdateDialogState = UpdateDialogState.Hidden,
-    val manualCheckStatus: ManualCheckStatus = ManualCheckStatus.IDLE
-)
+    val manualCheckStatus: ManualCheckStatus = ManualCheckStatus.IDLE,
+    val manualCheckProgress: Float = 0f
+) {
+    val isManualSoundLocked: Boolean
+        get() = soundMode == SoundMode.AI_ADAPTIVE
+
+    val activeSubBassPreset: SubBassPreset
+        get() = SubBassPreset.fromPercent(subBass)
+
+    val activeSurroundPreset: SurroundPreset
+        get() = SurroundPreset.fromPercent(surroundWidth)
+
+    val activeVocalPreset: VocalPreset
+        get() = VocalPreset.fromPercent(vocalClarity)
+}
+
+/**
+ * Pure, deterministic state reducer enforcing strict mutual exclusivity across Sound Modes
+ * so UI transitions never flicker or enter contradictory states.
+ */
+object SoundModeReducer {
+
+    fun selectSoundMode(state: AuraPodUiState, targetMode: SoundMode): AuraPodUiState {
+        if (state.soundMode == targetMode) {
+            return state.copy(aiAutoTune = targetMode == SoundMode.AI_ADAPTIVE)
+        }
+
+        // Preserve any custom manual adjustments from the outgoing manual mode
+        val preserved = when (state.soundMode) {
+            SoundMode.NATURAL -> state.copy(
+                naturalSubBass = state.subBass,
+                naturalSurroundWidth = state.surroundWidth,
+                naturalVocalClarity = state.vocalClarity
+            )
+
+            SoundMode.SPATIAL_3D -> state.copy(
+                spatialSubBass = state.subBass,
+                spatialSurroundWidth = state.surroundWidth,
+                spatialVocalClarity = state.vocalClarity
+            )
+
+            SoundMode.AI_ADAPTIVE -> state
+        }
+
+        return when (targetMode) {
+            SoundMode.NATURAL -> preserved.copy(
+                soundMode = SoundMode.NATURAL,
+                lastManualSoundMode = SoundMode.NATURAL,
+                aiAutoTune = false,
+                subBass = preserved.naturalSubBass,
+                surroundWidth = preserved.naturalSurroundWidth,
+                vocalClarity = preserved.naturalVocalClarity
+            )
+
+            SoundMode.SPATIAL_3D -> preserved.copy(
+                soundMode = SoundMode.SPATIAL_3D,
+                lastManualSoundMode = SoundMode.SPATIAL_3D,
+                aiAutoTune = false,
+                subBass = preserved.spatialSubBass,
+                surroundWidth = preserved.spatialSurroundWidth,
+                vocalClarity = preserved.spatialVocalClarity
+            )
+
+            SoundMode.AI_ADAPTIVE -> {
+                val genre = preserved.activeAiGenre
+                preserved.copy(
+                    soundMode = SoundMode.AI_ADAPTIVE,
+                    aiAutoTune = true,
+                    subBass = genre.subBass,
+                    surroundWidth = genre.surroundWidth,
+                    vocalClarity = genre.vocalClarity
+                )
+            }
+        }
+    }
+
+    fun setAiAutoTune(state: AuraPodUiState, enabled: Boolean): AuraPodUiState {
+        return if (enabled) {
+            selectSoundMode(state, SoundMode.AI_ADAPTIVE)
+        } else {
+            val fallback = if (state.lastManualSoundMode == SoundMode.AI_ADAPTIVE) {
+                SoundMode.SPATIAL_3D
+            } else {
+                state.lastManualSoundMode
+            }
+            selectSoundMode(state, fallback)
+        }
+    }
+
+    fun applyAiGenre(state: AuraPodUiState, genre: AiGenreProfile): AuraPodUiState {
+        if (state.soundMode != SoundMode.AI_ADAPTIVE) return state
+        return state.copy(
+            activeAiGenre = genre,
+            aiAutoTune = true,
+            subBass = genre.subBass,
+            surroundWidth = genre.surroundWidth,
+            vocalClarity = genre.vocalClarity
+        )
+    }
+
+    fun updateManualSubBass(state: AuraPodUiState, value: Int): AuraPodUiState {
+        if (state.isManualSoundLocked) return state
+        val clamped = value.coerceIn(0, 100)
+        return when (state.soundMode) {
+            SoundMode.NATURAL -> state.copy(subBass = clamped, naturalSubBass = clamped)
+            SoundMode.SPATIAL_3D -> state.copy(subBass = clamped, spatialSubBass = clamped)
+            SoundMode.AI_ADAPTIVE -> state
+        }
+    }
+
+    fun updateManualSurround(state: AuraPodUiState, value: Int): AuraPodUiState {
+        if (state.isManualSoundLocked) return state
+        val clamped = value.coerceIn(0, 100)
+        return when (state.soundMode) {
+            SoundMode.NATURAL -> state.copy(surroundWidth = clamped, naturalSurroundWidth = clamped)
+            SoundMode.SPATIAL_3D -> state.copy(surroundWidth = clamped, spatialSurroundWidth = clamped)
+            SoundMode.AI_ADAPTIVE -> state
+        }
+    }
+
+    fun updateManualVocal(state: AuraPodUiState, value: Int): AuraPodUiState {
+        if (state.isManualSoundLocked) return state
+        val clamped = value.coerceIn(0, 100)
+        return when (state.soundMode) {
+            SoundMode.NATURAL -> state.copy(vocalClarity = clamped, naturalVocalClarity = clamped)
+            SoundMode.SPATIAL_3D -> state.copy(vocalClarity = clamped, spatialVocalClarity = clamped)
+            SoundMode.AI_ADAPTIVE -> state
+        }
+    }
+}

@@ -190,15 +190,18 @@ fun ScanningRadarEarbud(
             )
         }
 
-        // Animated expanding radar ripple wave
-        val expandingRadius = maxRadius * (0.30f + 0.70f * pulseProgress)
-        val expandingAlpha = (1f - pulseProgress) * 0.55f
-        drawCircle(
-            color = accentColor.copy(alpha = expandingAlpha),
-            radius = expandingRadius,
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx())
-        )
+        // Two phase-staggered expanding radar ripples for seamless scanning feel
+        val waveFractions = listOf(pulseProgress, (pulseProgress + 0.5f) % 1f)
+        waveFractions.forEach { phase ->
+            val expandingRadius = maxRadius * (0.28f + 0.72f * phase)
+            val expandingAlpha = ((1f - phase) * (1f - phase)) * 0.55f
+            drawCircle(
+                color = accentColor.copy(alpha = expandingAlpha),
+                radius = expandingRadius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.8.dp.toPx())
+            )
+        }
 
         // Dimmed matte dark earbud silhouette in center
         drawGlossyEarbud(

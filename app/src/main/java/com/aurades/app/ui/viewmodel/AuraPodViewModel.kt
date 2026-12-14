@@ -7,22 +7,26 @@ import com.aurades.app.BuildConfig
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
-import com.aurades.app.data.AudioPreset
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
+import com.aurades.app.data.SoundModeReducer
+import com.aurades.app.data.SubBassPreset
+import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.UpdateCheckResult
 import com.aurades.app.data.UpdateDialogState
 import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
+import com.aurades.app.data.VocalPreset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -36,38 +40,76 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var downloadJob: Job? = null
     private var connectJob: Job? = null
     private var statusClearJob: Job? = null
+    private var tuningPersistJob: Job? = null
+    private var micPersistJob: Job? = null
+    private var aiAdaptationJob: Job? = null
+    private var manualCheckProgressJob: Job? = null
 
     init {
-        observePreferences()
+        hydrateInitialState()
         checkForUpdates(isManual = false)
     }
 
-    private fun observePreferences() {
+    /**
+     * Hydrates in-memory StateFlow once from DataStore so interactive edits never race with
+     * asynchronous disk emissions (zero flickering, 100% offline-first responsiveness).
+     */
+    private fun hydrateInitialState() {
         viewModelScope.launch {
-            repository.preferencesFlow.collect { prefs ->
-                _uiState.update { current ->
-                    current.copy(
-                        isLoaded = true,
-                        onboardingCompleted = prefs.onboardingCompleted,
-                        permNearbyDevices = prefs.permNearbyDevices,
-                        permAudioProcessing = prefs.permAudioProcessing,
-                        permLiveSoundAnalyzer = prefs.permLiveSoundAnalyzer,
-                        accentColor = prefs.accentColor,
-                        language = prefs.language,
-                        deviceName = prefs.deviceName,
-                        soundMode = prefs.soundMode,
-                        aiAutoTune = prefs.aiAutoTune,
-                        selectedPreset = prefs.selectedPreset,
-                        subBass = prefs.subBass,
-                        surroundWidth = prefs.surroundWidth,
-                        vocalClarity = prefs.vocalClarity,
-                        micBoostMode = prefs.micBoostMode,
-                        sidetoneEnabled = prefs.sidetoneEnabled,
-                        autoConnect = prefs.autoConnect,
-                        forceAacHd = prefs.forceAacHd,
-                        backgroundService = prefs.backgroundService
-                    )
-                }
+            val prefs = repository.loadInitialPreferences()
+            val isAi = prefs.soundMode == SoundMode.AI_ADAPTIVE
+            val initialGenre = AiGenreProfile.PHONK_VANNDA
+
+            val initialSubBass = if (isAi) initialGenre.subBass else prefs.subBass
+            val initialSurround = if (isAi) initialGenre.surroundWidth else prefs.surroundWidth
+            val initialVocal = if (isAi) initialGenre.vocalClarity else prefs.vocalClarity
+
+            _uiState.update { current ->
+                current.copy(
+                    isLoaded = true,
+                    onboardingCompleted = prefs.onboardingCompleted,
+                    permNearbyDevices = prefs.permNearbyDevices,
+                    permAudioProcessing = prefs.permAudioProcessing,
+                    permLiveSoundAnalyzer = prefs.permLiveSoundAnalyzer,
+                    accentColor = prefs.accentColor,
+                    language = prefs.language,
+                    deviceName = prefs.deviceName,
+                    soundMode = prefs.soundMode,
+                    lastManualSoundMode = prefs.lastManualSoundMode,
+                    aiAutoTune = isAi,
+                    activeAiGenre = initialGenre,
+                    subBass = initialSubBass,
+                    surroundWidth = initialSurround,
+                    vocalClarity = initialVocal,
+                    naturalSubBass = if (prefs.soundMode == SoundMode.NATURAL) prefs.subBass else current.naturalSubBass,
+                    naturalSurroundWidth = if (prefs.soundMode == SoundMode.NATURAL) prefs.surroundWidth else current.naturalSurroundWidth,
+                    naturalVocalClarity = if (prefs.soundMode == SoundMode.NATURAL) prefs.vocalClarity else current.naturalVocalClarity,
+                    spatialSubBass = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.subBass else current.spatialSubBass,
+                    spatialSurroundWidth = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.surroundWidth else current.spatialSurroundWidth,
+                    spatialVocalClarity = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.vocalClarity else current.spatialVocalClarity,
+                    micBoostMode = prefs.micBoostMode,
+                    micGain = prefs.micGain,
+                    sidetoneEnabled = prefs.sidetoneEnabled,
+                    autoConnect = prefs.autoConnect,
+                    forceAacHd = prefs.forceAacHd,
+                    backgroundService = prefs.backgroundService
+                )
+            }
+
+            syncAiAdaptationLoop(enabled = isAi)
+        }
+    }
+
+    private fun syncAiAdaptationLoop(enabled: Boolean) {
+        aiAdaptationJob?.cancel()
+        if (!enabled) return
+        aiAdaptationJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5500L)
+                val snapshot = _uiState.value
+                if (snapshot.soundMode != SoundMode.AI_ADAPTIVE) break
+                val nextGenre = snapshot.activeAiGenre.next()
+                _uiState.update { SoundModeReducer.applyAiGenre(it, nextGenre) }
             }
         }
     }
@@ -115,6 +157,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetOnboarding(onReset: () -> Unit) {
+        aiAdaptationJob?.cancel()
         _uiState.update {
             it.copy(
                 onboardingCompleted = false,
@@ -142,6 +185,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     isConnected = true
                 )
             }
+            syncAiAdaptationLoop(enabled = _uiState.value.soundMode == SoundMode.AI_ADAPTIVE)
             onConnected()
         }
     }
@@ -154,10 +198,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 isConnected = true
             )
         }
+        syncAiAdaptationLoop(enabled = _uiState.value.soundMode == SoundMode.AI_ADAPTIVE)
         onConnected()
     }
 
     fun forgetDevice(onForgotten: () -> Unit) {
+        aiAdaptationJob?.cancel()
         _uiState.update {
             it.copy(
                 isConnected = false,
@@ -167,187 +213,109 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         onForgotten()
     }
 
-    // --- Screen 3: Connected Headphone Settings ---
+    // --- Screen 3 & Tuning Sub-Pages: Strictly Mutually Exclusive Sound Modes ---
 
     fun selectSoundMode(mode: SoundMode) {
-        val current = _uiState.value
-        when (mode) {
-            SoundMode.NATURAL -> {
-                _uiState.update {
-                    it.copy(
-                        soundMode = mode,
-                        aiAutoTune = false,
-                        subBass = 50,
-                        surroundWidth = 35,
-                        vocalClarity = 55,
-                        selectedPreset = AudioPreset.AUTO
-                    )
-                }
-                viewModelScope.launch {
-                    repository.setSoundMode(mode)
-                    repository.setAiAutoTune(false)
-                    repository.setTuning(50, 35, 55, AudioPreset.AUTO)
-                }
-            }
-
-            SoundMode.SPATIAL_3D -> {
-                _uiState.update {
-                    it.copy(
-                        soundMode = mode,
-                        aiAutoTune = false,
-                        subBass = 74,
-                        surroundWidth = 92,
-                        vocalClarity = 68,
-                        selectedPreset = AudioPreset.WEEKND_3D
-                    )
-                }
-                viewModelScope.launch {
-                    repository.setSoundMode(mode)
-                    repository.setAiAutoTune(false)
-                    repository.setTuning(74, 92, 68, AudioPreset.WEEKND_3D)
-                }
-            }
-
-            SoundMode.AI_ADAPTIVE -> {
-                val genre = current.activeAiGenre
-                _uiState.update {
-                    it.copy(
-                        soundMode = mode,
-                        aiAutoTune = true,
-                        subBass = genre.subBass,
-                        surroundWidth = genre.surroundWidth,
-                        vocalClarity = genre.vocalClarity,
-                        selectedPreset = genre.linkedPreset
-                    )
-                }
-                viewModelScope.launch {
-                    repository.setSoundMode(mode)
-                    repository.setAiAutoTune(true)
-                    repository.setTuning(
-                        genre.subBass,
-                        genre.surroundWidth,
-                        genre.vocalClarity,
-                        genre.linkedPreset
-                    )
-                }
-            }
-        }
+        _uiState.update { SoundModeReducer.selectSoundMode(it, mode) }
+        val updated = _uiState.value
+        syncAiAdaptationLoop(enabled = updated.soundMode == SoundMode.AI_ADAPTIVE)
+        persistSoundStateDebounced(immediate = true)
     }
 
     fun setAiAutoTune(enabled: Boolean) {
-        if (enabled) {
-            val genre = _uiState.value.activeAiGenre
-            _uiState.update {
-                it.copy(
-                    aiAutoTune = true,
-                    soundMode = SoundMode.AI_ADAPTIVE,
-                    subBass = genre.subBass,
-                    surroundWidth = genre.surroundWidth,
-                    vocalClarity = genre.vocalClarity,
-                    selectedPreset = genre.linkedPreset
-                )
-            }
-            viewModelScope.launch {
-                repository.setAiAutoTune(true)
-                repository.setSoundMode(SoundMode.AI_ADAPTIVE)
-                repository.setTuning(
-                    genre.subBass,
-                    genre.surroundWidth,
-                    genre.vocalClarity,
-                    genre.linkedPreset
-                )
-            }
-        } else {
-            val nextMode = if (_uiState.value.soundMode == SoundMode.AI_ADAPTIVE) {
-                SoundMode.SPATIAL_3D
-            } else {
-                _uiState.value.soundMode
-            }
-            _uiState.update {
-                it.copy(
-                    aiAutoTune = false,
-                    soundMode = nextMode
-                )
-            }
-            viewModelScope.launch {
-                repository.setAiAutoTune(false)
-                repository.setSoundMode(nextMode)
-            }
-        }
+        _uiState.update { SoundModeReducer.setAiAutoTune(it, enabled) }
+        val updated = _uiState.value
+        syncAiAdaptationLoop(enabled = updated.soundMode == SoundMode.AI_ADAPTIVE)
+        persistSoundStateDebounced(immediate = true)
     }
 
     fun cycleActiveAiGenre() {
-        val nextGenre = _uiState.value.activeAiGenre.next()
-        _uiState.update {
-            it.copy(
-                activeAiGenre = nextGenre,
-                aiAutoTune = true,
-                soundMode = SoundMode.AI_ADAPTIVE,
-                subBass = nextGenre.subBass,
-                surroundWidth = nextGenre.surroundWidth,
-                vocalClarity = nextGenre.vocalClarity,
-                selectedPreset = nextGenre.linkedPreset
-            )
-        }
-        viewModelScope.launch {
-            repository.setAiAutoTune(true)
-            repository.setSoundMode(SoundMode.AI_ADAPTIVE)
-            repository.setTuning(
-                nextGenre.subBass,
-                nextGenre.surroundWidth,
-                nextGenre.vocalClarity,
-                nextGenre.linkedPreset
-            )
-        }
+        val current = _uiState.value
+        if (current.soundMode != SoundMode.AI_ADAPTIVE) return
+        val nextGenre = current.activeAiGenre.next()
+        _uiState.update { SoundModeReducer.applyAiGenre(it, nextGenre) }
+        // Reset the auto-cycle timer cleanly so user taps never clash with background ticks
+        syncAiAdaptationLoop(enabled = true)
+        persistSoundStateDebounced(immediate = true)
     }
 
-    fun applyAudioPreset(preset: AudioPreset) {
-        val matchingGenre = AiGenreProfile.entries.firstOrNull { it.linkedPreset == preset }
-        _uiState.update {
-            it.copy(
-                selectedPreset = preset,
-                subBass = preset.subBass,
-                surroundWidth = preset.surroundWidth,
-                vocalClarity = preset.vocalClarity,
-                activeAiGenre = matchingGenre ?: it.activeAiGenre
-            )
-        }
-        viewModelScope.launch {
-            repository.setTuning(
-                subBass = preset.subBass,
-                surroundWidth = preset.surroundWidth,
-                vocalClarity = preset.vocalClarity,
-                preset = preset
-            )
-        }
+    fun selectSubBassPreset(preset: SubBassPreset) {
+        _uiState.update { SoundModeReducer.updateManualSubBass(it, preset.targetPercent) }
+        persistSoundStateDebounced(immediate = true)
     }
 
     fun setSubBass(value: Int) {
-        val clamped = value.coerceIn(0, 100)
-        _uiState.update { it.copy(subBass = clamped) }
-        viewModelScope.launch { repository.setTuning(subBass = clamped) }
+        _uiState.update { SoundModeReducer.updateManualSubBass(it, value) }
+        persistSoundStateDebounced(immediate = false)
+    }
+
+    fun selectSurroundPreset(preset: SurroundPreset) {
+        _uiState.update { SoundModeReducer.updateManualSurround(it, preset.targetPercent) }
+        persistSoundStateDebounced(immediate = true)
     }
 
     fun setSurroundWidth(value: Int) {
-        val clamped = value.coerceIn(0, 100)
-        _uiState.update { it.copy(surroundWidth = clamped) }
-        viewModelScope.launch { repository.setTuning(surroundWidth = clamped) }
+        _uiState.update { SoundModeReducer.updateManualSurround(it, value) }
+        persistSoundStateDebounced(immediate = false)
+    }
+
+    fun selectVocalPreset(preset: VocalPreset) {
+        _uiState.update { SoundModeReducer.updateManualVocal(it, preset.targetPercent) }
+        persistSoundStateDebounced(immediate = true)
     }
 
     fun setVocalClarity(value: Int) {
-        val clamped = value.coerceIn(0, 100)
-        _uiState.update { it.copy(vocalClarity = clamped) }
-        viewModelScope.launch { repository.setTuning(vocalClarity = clamped) }
+        _uiState.update { SoundModeReducer.updateManualVocal(it, value) }
+        persistSoundStateDebounced(immediate = false)
+    }
+
+    private fun persistSoundStateDebounced(immediate: Boolean) {
+        tuningPersistJob?.cancel()
+        tuningPersistJob = viewModelScope.launch {
+            if (!immediate) delay(150L)
+            val snap = _uiState.value
+            repository.saveSoundState(
+                soundMode = snap.soundMode,
+                lastManualSoundMode = snap.lastManualSoundMode,
+                subBass = snap.subBass,
+                surroundWidth = snap.surroundWidth,
+                vocalClarity = snap.vocalClarity
+            )
+        }
     }
 
     fun setMicBoostMode(mode: MicBoostMode) {
-        _uiState.update { it.copy(micBoostMode = mode) }
-        viewModelScope.launch { repository.setMicBoostMode(mode) }
+        _uiState.update {
+            it.copy(
+                micBoostMode = mode,
+                micGain = mode.defaultGain
+            )
+        }
+        persistMicStateDebounced(immediate = true)
+    }
+
+    fun setMicGain(gain: Int) {
+        val clamped = gain.coerceIn(0, 100)
+        _uiState.update { it.copy(micGain = clamped) }
+        persistMicStateDebounced(immediate = false)
     }
 
     fun setSidetoneEnabled(enabled: Boolean) {
         _uiState.update { it.copy(sidetoneEnabled = enabled) }
-        viewModelScope.launch { repository.setSidetoneEnabled(enabled) }
+        persistMicStateDebounced(immediate = true)
+    }
+
+    private fun persistMicStateDebounced(immediate: Boolean) {
+        micPersistJob?.cancel()
+        micPersistJob = viewModelScope.launch {
+            if (!immediate) delay(150L)
+            val snap = _uiState.value
+            repository.saveMicState(
+                mode = snap.micBoostMode,
+                gain = snap.micGain,
+                sidetone = snap.sidetoneEnabled
+            )
+        }
     }
 
     fun renameDevice(newName: String) {
@@ -361,7 +329,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setAutoConnect(enabled) }
     }
 
-    // --- Screen 4: App Settings & Customization ---
+    // --- Screen 4: App Settings & Language ---
 
     fun setAccentColor(option: AccentColorOption) {
         _uiState.update { it.copy(accentColor = option) }
@@ -383,25 +351,50 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setBackgroundService(enabled) }
     }
 
-    // --- Part 2: GitHub OTA Force Update ---
+    // --- GitHub OTA Force Update & Inline Check ---
 
     fun checkForUpdates(isManual: Boolean) {
+        if (isManual && _uiState.value.manualCheckStatus == ManualCheckStatus.CHECKING) return
         viewModelScope.launch {
             if (isManual) {
                 statusClearJob?.cancel()
-                _uiState.update { it.copy(manualCheckStatus = ManualCheckStatus.CHECKING) }
+                manualCheckProgressJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        manualCheckStatus = ManualCheckStatus.CHECKING,
+                        manualCheckProgress = 0.12f
+                    )
+                }
+                manualCheckProgressJob = launch {
+                    var progress = 0.12f
+                    while (isActive && progress < 0.86f) {
+                        delay(70L)
+                        progress = (progress + 0.09f).coerceAtMost(0.86f)
+                        _uiState.update { it.copy(manualCheckProgress = progress) }
+                    }
+                }
             }
 
-            when (
-                val result = UpdateManager.checkForUpdate(
-                    currentVersionCode = BuildConfig.VERSION_CODE,
-                    currentVersionName = BuildConfig.VERSION_NAME
-                )
-            ) {
+            val startTime = System.currentTimeMillis()
+            val result = UpdateManager.checkForUpdate(
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME
+            )
+
+            if (isManual) {
+                val elapsed = System.currentTimeMillis() - startTime
+                if (elapsed < 550L) delay(550L - elapsed)
+                manualCheckProgressJob?.cancel()
+                _uiState.update { it.copy(manualCheckProgress = 1f) }
+                delay(180L)
+            }
+
+            when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     _uiState.update {
                         it.copy(
                             manualCheckStatus = ManualCheckStatus.IDLE,
+                            manualCheckProgress = 0f,
                             updateDialogState = UpdateDialogState.Prompt(
                                 info = result.info,
                                 isPreview = false
@@ -412,14 +405,24 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
                 is UpdateCheckResult.UpToDate -> {
                     if (isManual) {
-                        _uiState.update { it.copy(manualCheckStatus = ManualCheckStatus.UP_TO_DATE) }
+                        _uiState.update {
+                            it.copy(
+                                manualCheckStatus = ManualCheckStatus.UP_TO_DATE,
+                                manualCheckProgress = 1f
+                            )
+                        }
                         scheduleClearManualStatus()
                     }
                 }
 
                 is UpdateCheckResult.NetworkError -> {
                     if (isManual) {
-                        _uiState.update { it.copy(manualCheckStatus = ManualCheckStatus.OFFLINE_ERROR) }
+                        _uiState.update {
+                            it.copy(
+                                manualCheckStatus = ManualCheckStatus.OFFLINE_ERROR,
+                                manualCheckProgress = 0f
+                            )
+                        }
                         scheduleClearManualStatus()
                     }
                 }
@@ -430,8 +433,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private fun scheduleClearManualStatus() {
         statusClearJob?.cancel()
         statusClearJob = viewModelScope.launch {
-            delay(4500L)
-            _uiState.update { it.copy(manualCheckStatus = ManualCheckStatus.IDLE) }
+            delay(5000L)
+            _uiState.update {
+                it.copy(
+                    manualCheckStatus = ManualCheckStatus.IDLE,
+                    manualCheckProgress = 0f
+                )
+            }
         }
     }
 

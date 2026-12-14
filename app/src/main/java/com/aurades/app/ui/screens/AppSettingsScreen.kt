@@ -4,6 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,21 +30,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,12 +56,11 @@ import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.ManualCheckStatus
-import com.aurades.app.ui.components.IosBackButton
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
+import com.aurades.app.ui.components.IosNavigationBar
 import com.aurades.app.ui.components.IosSectionHeader
 import com.aurades.app.ui.components.IosSettingsRow
-import com.aurades.app.ui.components.IosSlidingSegmentedControl
 import com.aurades.app.ui.components.IosToggleSwitch
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
@@ -63,17 +69,21 @@ import com.aurades.app.ui.theme.LocalAuraPalette
 @Composable
 fun AppSettingsScreen(
     uiState: AuraPodUiState,
+    backLabel: String,
     onBack: () -> Unit,
     onSelectAccentColor: (AccentColorOption) -> Unit,
-    onSelectLanguage: (AppLanguage) -> Unit,
+    onOpenLanguage: () -> Unit,
     onToggleForceAacHd: (Boolean) -> Unit,
     onToggleBackgroundService: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
-    onPreviewForceUpdate: () -> Unit,
+    onOpenHiddenUpdatePreview: () -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val palette = LocalAuraPalette.current
+
+    // Hidden 5-tap developer gesture on footer to preview the Force Update modal
+    var footerTapCount by remember { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
@@ -82,32 +92,11 @@ fun AppSettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar: "< Back" + centered "App Settings" + hairline divider (matches mockup 1797236646521.jpg)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-        ) {
-            IosBackButton(
-                label = strings.back,
-                onClick = onBack,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            Text(
-                text = strings.appSettingsTitle,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp
-                ),
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-
-        HorizontalDivider(
-            thickness = 0.6.dp,
-            color = IosColors.Divider
+        IosNavigationBar(
+            title = strings.appSettingsTitle,
+            backLabel = backLabel,
+            onBack = onBack,
+            showBottomDivider = true
         )
 
         Column(
@@ -121,21 +110,19 @@ fun AppSettingsScreen(
             // 1. APPEARANCE & THEME
             IosSectionHeader(text = strings.appearanceThemeHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
+                // Clean non-clickable OLED Dark theme row (no misleading chevron)
                 IosSettingsRow(
                     title = strings.appThemeLabel,
-                    valueText = strings.oledDarkValue,
-                    showChevron = true
+                    valueText = strings.oledDarkValue
                 )
 
                 IosHairlineDivider(startIndent = 16.dp)
 
-                // Accent Color 5 glowing circles with checkmark
-                Row(
+                // Evenly aligned Accent Color circular swatches with crisp Apple selection ring
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Text(
                         text = strings.accentColorLabel,
@@ -143,12 +130,15 @@ fun AppSettingsScreen(
                         color = Color.White
                     )
 
+                    Spacer(modifier = Modifier.height(14.dp))
+
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AccentColorOption.entries.forEach { option ->
-                            AccentColorCircle(
+                            AccentColorSwatch(
                                 option = option,
                                 isSelected = uiState.accentColor == option,
                                 onClick = { onSelectAccentColor(option) }
@@ -160,46 +150,24 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 2. LANGUAGE
+            // 2. LANGUAGE (pushes dedicated LanguageScreen sub-page)
             IosSectionHeader(text = strings.languageHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
                     title = strings.languageLabel,
                     valueText = if (uiState.language == AppLanguage.ENGLISH) {
-                        "English / ភាសាខ្មែរ"
+                        strings.languageEnglish
                     } else {
-                        "ភាសាខ្មែរ / English"
+                        strings.languageKhmerShort
                     },
                     showChevron = true,
-                    onClick = {
-                        val next = if (uiState.language == AppLanguage.ENGLISH) {
-                            AppLanguage.KHMER
-                        } else {
-                            AppLanguage.ENGLISH
-                        }
-                        onSelectLanguage(next)
-                    }
+                    onClick = onOpenLanguage
                 )
-
-                IosHairlineDivider(startIndent = 16.dp)
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    val languages = AppLanguage.entries
-                    IosSlidingSegmentedControl(
-                        options = listOf(strings.languageEnglish, strings.languageKhmer),
-                        selectedIndex = languages.indexOf(uiState.language).coerceAtLeast(0),
-                        onOptionSelected = { index -> onSelectLanguage(languages[index]) }
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 3. AUDIO ENGINE (matches attached mockup 1797236646521.jpg)
+            // 3. AUDIO ENGINE
             IosSectionHeader(text = strings.audioEngineHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
@@ -231,127 +199,163 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 4. SYSTEM & UPDATES
+            // 4. SYSTEM & UPDATES (Clean consumer UI — no raw debug rows)
             IosSectionHeader(text = strings.systemAndUpdatesHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
-                // Check for Updates row showing v1.0.0 + live status feedback
                 Column(modifier = Modifier.fillMaxWidth()) {
                     IosSettingsRow(
                         title = strings.checkForUpdatesLabel,
-                        trailingContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (uiState.manualCheckStatus == ManualCheckStatus.CHECKING) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = palette.accent,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
-                                    color = palette.textSecondary
-                                )
-                            }
-                        },
+                        valueText = "v${BuildConfig.VERSION_NAME}",
                         onClick = onCheckForUpdates
                     )
 
-                    AnimatedVisibility(visible = uiState.manualCheckStatus != ManualCheckStatus.IDLE) {
-                        val (statusText, statusColor) = when (uiState.manualCheckStatus) {
-                            ManualCheckStatus.CHECKING -> strings.checkingUpdatesStatus to palette.accent
-                            ManualCheckStatus.UP_TO_DATE -> strings.upToDateStatus to IosColors.IosGreen
-                            ManualCheckStatus.OFFLINE_ERROR -> strings.offlineErrorStatus to IosColors.IosOrange
-                            ManualCheckStatus.IDLE -> "" to palette.textSecondary
-                        }
-                        if (statusText.isNotEmpty()) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = statusColor,
-                                modifier = Modifier.padding(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    bottom = 12.dp
-                                )
-                            )
+                    // Smooth inline Apple-style progress bar & check status feedback
+                    AnimatedVisibility(
+                        visible = uiState.manualCheckStatus != ManualCheckStatus.IDLE,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                        ) {
+                            when (uiState.manualCheckStatus) {
+                                ManualCheckStatus.CHECKING -> {
+                                    val animatedProgress by animateFloatAsState(
+                                        targetValue = uiState.manualCheckProgress,
+                                        animationSpec = tween(durationMillis = 120),
+                                        label = "updateCheckInlineProgress"
+                                    )
+                                    Text(
+                                        text = strings.checkingUpdatesStatus,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.accent
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { animatedProgress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(CircleShape),
+                                        color = palette.accent,
+                                        trackColor = IosColors.Divider,
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                }
+
+                                ManualCheckStatus.UP_TO_DATE -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = IosColors.IosGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = strings.upToDateStatusTemplate.format(
+                                                BuildConfig.VERSION_NAME
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = IosColors.IosGreen
+                                        )
+                                    }
+                                }
+
+                                ManualCheckStatus.OFFLINE_ERROR -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CloudOff,
+                                            contentDescription = null,
+                                            tint = IosColors.IosOrange,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = strings.offlineErrorStatus,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = IosColors.IosOrange
+                                        )
+                                    }
+                                }
+
+                                ManualCheckStatus.IDLE -> Unit
+                            }
                         }
                     }
                 }
 
                 IosHairlineDivider(startIndent = 16.dp)
 
-                // Preview Force Update Modal row
-                IosSettingsRow(
-                    title = strings.previewForceUpdateLabel,
-                    titleColor = palette.accent,
-                    showChevron = true,
-                    onClick = onPreviewForceUpdate
-                )
-
-                IosHairlineDivider(startIndent = 16.dp)
-
-                // Reset Onboarding row
+                // Clean Reset Onboarding action row (no misleading chevron)
                 IosSettingsRow(
                     title = strings.resetOnboardingLabel,
                     titleColor = IosColors.DestructiveRed,
-                    showChevron = true,
                     onClick = onResetOnboarding
                 )
             }
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Footer matching mockup 1797236646521.jpg
+            // Footer with hidden 5-tap developer gesture for Force Update modal testing
             Text(
-                text = strings.settingsFooter,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                text = strings.settingsFooterTemplate.format(BuildConfig.VERSION_NAME),
+                style = MaterialTheme.typography.bodySmall,
                 color = IosColors.TextTertiary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 32.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        footerTapCount += 1
+                        if (footerTapCount >= 5) {
+                            footerTapCount = 0
+                            onOpenHiddenUpdatePreview()
+                        }
+                    }
+                    .padding(vertical = 6.dp)
+                    .padding(bottom = 28.dp)
             )
         }
     }
 }
 
+/**
+ * Crisp Apple-style circular color swatch with outer accent selection ring and dark gap ring.
+ */
 @Composable
-private fun AccentColorCircle(
+private fun AccentColorSwatch(
     option: AccentColorOption,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (isSelected) 1.12f else 1.0f,
+        targetValue = if (isSelected) 1.08f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "accentCircleScale"
+        label = "swatchScale"
     )
 
     Box(
         modifier = Modifier
-            .size(30.dp)
+            .size(38.dp)
             .scale(scale)
-            .shadow(
-                elevation = if (isSelected) 10.dp else 0.dp,
-                shape = CircleShape,
-                ambientColor = option.color,
-                spotColor = option.color
-            )
             .clip(CircleShape)
-            .background(option.color)
             .then(
                 if (isSelected) {
-                    Modifier.border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                    Modifier.border(2.2.dp, option.color, CircleShape)
                 } else {
-                    Modifier
+                    Modifier.border(1.dp, Color.Transparent, CircleShape)
                 }
             )
             .clickable(
@@ -361,13 +365,11 @@ private fun AccentColorCircle(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = option.displayNameEn,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(option.color)
+        )
     }
 }
