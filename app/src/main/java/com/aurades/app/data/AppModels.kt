@@ -1,6 +1,7 @@
 package com.aurades.app.data
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.roundToInt
 
 enum class AccentColorOption(
     val id: String,
@@ -154,6 +155,11 @@ enum class SleepTimerPreset(val id: String, val minutes: Int) {
     HOUR_1("60m", 60);
 
     val totalSeconds: Int get() = minutes * 60
+
+    companion object {
+        fun fromId(id: String?): SleepTimerPreset =
+            entries.firstOrNull { it.id == id } ?: OFF
+    }
 }
 
 enum class FocusSoundOption(val id: String) {
@@ -176,6 +182,31 @@ object UtilityHelpers {
 
     fun clampSafeVolume(percent: Int): Int =
         percent.coerceIn(SAFE_VOLUME_MIN, SAFE_VOLUME_MAX)
+
+    fun calculateMaxAllowedVolumeIndex(
+        maxVolume: Int,
+        limitPercent: Int,
+        minVolume: Int = 0
+    ): Int {
+        if (maxVolume <= 0) return 0
+        val safeMin = minVolume.coerceIn(0, maxVolume)
+        val safePercent = clampSafeVolume(limitPercent)
+        return (maxVolume * safePercent / 100f).roundToInt().coerceIn(safeMin, maxVolume)
+    }
+
+    fun computeClampedVolume(
+        currentVolume: Int,
+        maxVolume: Int,
+        limitPercent: Int,
+        minVolume: Int = 0
+    ): Int? {
+        val maxAllowed = calculateMaxAllowedVolumeIndex(
+            maxVolume = maxVolume,
+            limitPercent = limitPercent,
+            minVolume = minVolume
+        )
+        return if (currentVolume > maxAllowed) maxAllowed else null
+    }
 
     fun snapAudioBalance(raw: Int): Int {
         val clamped = raw.coerceIn(-50, 50)

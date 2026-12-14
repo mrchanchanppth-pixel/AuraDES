@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurades.app.BuildConfig
+import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
@@ -23,6 +24,8 @@ import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
 import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.service.SleepTimerService
+import com.aurades.app.service.SleepTimerStateHolder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +39,7 @@ import java.io.File
 class AuraPodViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = PreferencesRepository(application.applicationContext)
+    private val safeVolumeController = SafeVolumeController.getInstance(application.applicationContext)
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
     val uiState: StateFlow<AuraPodUiState> = _uiState.asStateFlow()
@@ -45,14 +49,29 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var statusClearJob: Job? = null
     private var tuningPersistJob: Job? = null
     private var micPersistJob: Job? = null
+    private var safeVolumePersistJob: Job? = null
     private var utilityPersistJob: Job? = null
-    private var sleepTimerJob: Job? = null
     private var speakerCleanJob: Job? = null
     private var manualCheckProgressJob: Job? = null
 
     init {
+        observeSleepTimerState()
         hydrateInitialState()
         checkForUpdates(isManual = false)
+    }
+
+    private fun observeSleepTimerState() {
+        viewModelScope.launch {
+            SleepTimerStateHolder.state.collect { timerState ->
+                _uiState.update { current ->
+                    current.copy(
+                        sleepTimerPreset = timerState.preset,
+                        sleepTimerRemainingSeconds = timerState.remainingSeconds,
+                        sleepTimerPaused = timerState.isPaused
+                    )
+                }
+            }
+        }
     }
 
     private fun hydrateInitialState() {
@@ -102,6 +121,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     audioBalance = prefs.audioBalance
                 )
             }
+
+            safeVolumeController.updateConfig(
+                enabled = prefs.safeVolumeEnabled,
+                limitPercent = prefs.safeVolumeLimit,
+                applyImmediately = false
+            )
         }
     }
 
@@ -203,7 +228,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun cancelUtilityTimers() {
-        sleepTimerJob?.cancel()
+        SleepTimerService.cancel(getApplication<Application>().applicationContext)
         speakerCleanJob?.cancel()
         _uiState.update {
             it.copy(
@@ -303,19 +328,31 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Utilities & Care (Pure Offline GUI State) ---
+    // --- Utilities & Care (Real AudioManager Limiter + Sleep Timer Foreground Service) ---
 
     fun setSafeVolumeEnabled(enabled: Boolean) {
         _uiState.update { it.copy(safeVolumeEnabled = enabled) }
         val limit = _uiState.value.safeVolumeLimit
+        safeVolumeController.updateConfig(
+            enabled = enabled,
+            limitPercent = limit,
+            applyImmediately = enabled
+        )
         viewModelScope.launch { repository.saveSafeVolume(enabled, limit) }
     }
 
     fun setSafeVolumeLimit(limit: Int) {
         val clamped = UtilityHelpers.clampSafeVolume(limit)
+        val previousLimit = _uiState.value.safeVolumeLimit
+        val enabled = _uiState.value.safeVolumeEnabled
         _uiState.update { it.copy(safeVolumeLimit = clamped) }
-        utilityPersistJob?.cancel()
-        utilityPersistJob = viewModelScope.launch {
+        safeVolumeController.updateConfig(
+            enabled = enabled,
+            limitPercent = clamped,
+            applyImmediately = enabled && clamped <= previousLimit
+        )
+        safeVolumePersistJob?.cancel()
+        safeVolumePersistJob = viewModelScope.launch {
             delay(150L)
             val snap = _uiState.value
             repository.saveSafeVolume(snap.safeVolumeEnabled, snap.safeVolumeLimit)
@@ -323,66 +360,21 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectSleepTimer(preset: SleepTimerPreset) {
-        sleepTimerJob?.cancel()
+        val context = getApplication<Application>().applicationContext
         if (preset == SleepTimerPreset.OFF) {
-            _uiState.update {
-                it.copy(
-                    sleepTimerPreset = SleepTimerPreset.OFF,
-                    sleepTimerRemainingSeconds = 0,
-                    sleepTimerPaused = false
-                )
-            }
+            SleepTimerService.cancel(context)
             return
         }
-
-        _uiState.update {
-            it.copy(
-                sleepTimerPreset = preset,
-                sleepTimerRemainingSeconds = preset.totalSeconds,
-                sleepTimerPaused = false
-            )
-        }
-        startSleepTimerTicker()
+        SleepTimerService.start(context, preset)
     }
 
     fun toggleSleepTimerPause() {
-        val current = _uiState.value
-        if (!current.isSleepTimerActive) return
-        val nextPaused = !current.sleepTimerPaused
-        _uiState.update { it.copy(sleepTimerPaused = nextPaused) }
-        if (nextPaused) {
-            sleepTimerJob?.cancel()
-        } else {
-            startSleepTimerTicker()
-        }
+        if (!_uiState.value.isSleepTimerActive) return
+        SleepTimerService.togglePause(getApplication<Application>().applicationContext)
     }
 
     fun cancelSleepTimer() {
-        selectSleepTimer(SleepTimerPreset.OFF)
-    }
-
-    private fun startSleepTimerTicker() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = viewModelScope.launch {
-            while (isActive) {
-                delay(1000L)
-                val current = _uiState.value
-                if (current.sleepTimerPaused || current.sleepTimerPreset == SleepTimerPreset.OFF) break
-                val next = (current.sleepTimerRemainingSeconds - 1).coerceAtLeast(0)
-                if (next == 0) {
-                    _uiState.update {
-                        it.copy(
-                            sleepTimerPreset = SleepTimerPreset.OFF,
-                            sleepTimerRemainingSeconds = 0,
-                            sleepTimerPaused = false
-                        )
-                    }
-                    break
-                } else {
-                    _uiState.update { it.copy(sleepTimerRemainingSeconds = next) }
-                }
-            }
-        }
+        SleepTimerService.cancel(getApplication<Application>().applicationContext)
     }
 
     fun selectFocusSound(option: FocusSoundOption) {
@@ -759,6 +751,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
+        safeVolumeController.enforceIfNeeded(bypassRoutingCheck = false)
         val state = _uiState.value.updateDialogState
         if (state is UpdateDialogState.PermissionRequired && !state.isPreview) {
             val context = getApplication<Application>().applicationContext

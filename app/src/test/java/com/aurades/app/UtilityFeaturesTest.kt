@@ -4,9 +4,11 @@ import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.UtilityHelpers
+import com.aurades.app.service.SleepTimerStateHolder
 import com.aurades.app.ui.i18n.stringsForLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,5 +85,79 @@ class UtilityFeaturesTest {
         assertEquals("R 35%", en.balanceRowValue(balance = 35, isCleaning = false))
         assertEquals("Cleaning", en.balanceRowValue(balance = 0, isCleaning = true))
         assertFalse(en.balanceRowValue(-20, false).contains("("))
+    }
+
+    @Test
+    fun safeVolumeMath_calculatesRoundedCeilingAndClampsOnlyWhenExceeded() {
+        // Standard 15-step Android STREAM_MUSIC scale
+        assertEquals(13, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 85))
+        assertEquals(11, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 70))
+        assertEquals(15, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 100))
+
+        // Higher-resolution 25-step and 150-step OEM scales
+        assertEquals(21, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 25, limitPercent = 85))
+        assertEquals(128, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 150, limitPercent = 85))
+
+        // Out-of-range limit percent is clamped to 70..100
+        assertEquals(11, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 40))
+        assertEquals(15, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 140))
+
+        // Respects non-zero minVolume
+        assertEquals(12, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 15, limitPercent = 70, minVolume = 12))
+        assertEquals(0, UtilityHelpers.calculateMaxAllowedVolumeIndex(maxVolume = 0, limitPercent = 85))
+
+        // computeClampedVolume returns target only when current exceeds ceiling
+        assertEquals(13, UtilityHelpers.computeClampedVolume(currentVolume = 15, maxVolume = 15, limitPercent = 85))
+        assertEquals(13, UtilityHelpers.computeClampedVolume(currentVolume = 14, maxVolume = 15, limitPercent = 85))
+        assertNull(UtilityHelpers.computeClampedVolume(currentVolume = 13, maxVolume = 15, limitPercent = 85))
+        assertNull(UtilityHelpers.computeClampedVolume(currentVolume = 8, maxVolume = 15, limitPercent = 85))
+    }
+
+    @Test
+    fun sleepTimerPresetFromIdAndStateHolder_syncActivePausedAndResetStates() {
+        assertEquals(SleepTimerPreset.OFF, SleepTimerPreset.fromId(null))
+        assertEquals(SleepTimerPreset.OFF, SleepTimerPreset.fromId("unknown"))
+        SleepTimerPreset.entries.forEach { preset ->
+            assertEquals(preset, SleepTimerPreset.fromId(preset.id))
+        }
+
+        SleepTimerStateHolder.reset()
+        assertFalse(SleepTimerStateHolder.state.value.isActive)
+        assertFalse(SleepTimerStateHolder.isServiceRunning())
+
+        SleepTimerStateHolder.update(
+            preset = SleepTimerPreset.MIN_15,
+            remainingSeconds = 900,
+            isPaused = false,
+            isServiceRunning = true
+        )
+        assertTrue(SleepTimerStateHolder.state.value.isActive)
+        assertTrue(SleepTimerStateHolder.isServiceRunning())
+        assertEquals(900, SleepTimerStateHolder.state.value.remainingSeconds)
+        assertFalse(SleepTimerStateHolder.state.value.isPaused)
+
+        SleepTimerStateHolder.update(
+            preset = SleepTimerPreset.MIN_15,
+            remainingSeconds = 842,
+            isPaused = true,
+            isServiceRunning = true
+        )
+        assertTrue(SleepTimerStateHolder.state.value.isActive)
+        assertTrue(SleepTimerStateHolder.state.value.isPaused)
+        assertEquals(842, SleepTimerStateHolder.state.value.remainingSeconds)
+
+        // Reaching 0 seconds normalizes preset back to OFF and clears paused flag
+        SleepTimerStateHolder.update(
+            preset = SleepTimerPreset.MIN_15,
+            remainingSeconds = 0,
+            isPaused = true,
+            isServiceRunning = false
+        )
+        assertEquals(SleepTimerPreset.OFF, SleepTimerStateHolder.state.value.preset)
+        assertFalse(SleepTimerStateHolder.state.value.isActive)
+        assertFalse(SleepTimerStateHolder.state.value.isPaused)
+        assertFalse(SleepTimerStateHolder.isServiceRunning())
+
+        SleepTimerStateHolder.reset()
     }
 }

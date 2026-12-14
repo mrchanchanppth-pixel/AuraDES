@@ -14,8 +14,11 @@
     public static int i(...);
 }
 
-# Keep Android entry points & FileProvider
+# Keep Android entry points, services, receivers & FileProvider
 -keep public class com.aurades.app.MainActivity { *; }
+-keep public class com.aurades.app.service.SleepTimerService { *; }
+-keep class * extends android.app.Service { *; }
+-keep class * extends android.content.BroadcastReceiver { *; }
 -keep class androidx.core.content.FileProvider { *; }
 
 # Keep BuildConfig version metadata used by the OTA update checker

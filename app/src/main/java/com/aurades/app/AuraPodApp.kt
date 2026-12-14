@@ -1,5 +1,10 @@
 package com.aurades.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -12,14 +17,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
 import com.aurades.app.ui.screens.AppSettingsScreen
@@ -62,6 +73,11 @@ object AuraRoutes {
 fun AuraPodApp(viewModel: AuraPodViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = stringsForLanguage(uiState.language)
+    val context = LocalContext.current
+    var askedNotificationPermission by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* SleepTimerService runs regardless; ongoing notification shows automatically if granted */ }
 
     AuraPodTheme(accentColorOption = uiState.accentColor) {
         CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -257,7 +273,20 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             SleepTimerScreen(
                                 uiState = uiState,
                                 onBack = { navController.popBackStack() },
-                                onSelectPreset = viewModel::selectSleepTimer,
+                                onSelectPreset = { preset ->
+                                    if (preset != SleepTimerPreset.OFF &&
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !askedNotificationPermission &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        askedNotificationPermission = true
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    viewModel.selectSleepTimer(preset)
+                                },
                                 onTogglePause = viewModel::toggleSleepTimerPause,
                                 onCancelTimer = viewModel::cancelSleepTimer
                             )
