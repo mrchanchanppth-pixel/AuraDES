@@ -1,60 +1,25 @@
-name: AuraPod Pro CI & Automated Release
+name: AuraPod Pro Auto Release
 
+# Every push to `main` builds the hardened R8 release APK and publishes it as the
+# GitHub Release marked "latest". No manual `v*` tags are ever required: the release
+# tag (v1.0.<run_number>) is created automatically by this workflow.
 on:
   push:
     branches:
       - main
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Serialize releases so rapid pushes never race for the "latest" release.
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
 jobs:
-  ci_build:
-    name: Build, Test & Verify R8 (main)
-    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: 'gradle'
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
-
-      - name: Verify Hardened R8 Release Compilation
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
-
-      - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AuraPodPro-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
-
-  release_build:
-    name: Build Hardened Signed APK & Publish Release
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+  build_and_release:
+    name: Build Hardened APK & Publish Latest Release
     runs-on: ubuntu-latest
 
     steps:
@@ -70,52 +35,39 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Extract tag version and auto-update app/build.gradle.kts
+      - name: Set versionCode / versionName from run number
         id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re, sys
 
-          tag = os.environ["GITHUB_REF_NAME"].strip()
-          version_name = tag.lstrip("vV")
-          match = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$", version_name)
-          if not match:
-              print(f"ERROR: Tag '{tag}' must follow SemVer (e.g., v1.0.2)", file=sys.stderr)
-              sys.exit(1)
-
-          major, minor, patch = map(int, match.groups())
-          computed_code = major * 10000 + minor * 100 + patch
+          run_number = int(os.environ["RUN_NUMBER"])
+          version_code = 10000 + run_number
+          version_name = f"1.0.{run_number}"
+          tag = f"v{version_name}"
 
           gradle_file = pathlib.Path("app/build.gradle.kts")
           content = gradle_file.read_text(encoding="utf-8")
 
-          current_match = re.search(r"versionCode\s*=\s*(\d+)", content)
-          current_code = int(current_match.group(1)) if current_match else 1
-          new_code = max(computed_code, current_code + 1)
-
           updated, code_count = re.subn(
-              r"versionCode\s*=\s*\d+",
-              f"versionCode = {new_code}",
-              content,
-              count=1,
+              r"versionCode\s*=\s*\d+", f"versionCode = {version_code}", content, count=1
           )
           updated, name_count = re.subn(
-              r'versionName\s*=\s*"[^"]*"',
-              f'versionName = "{version_name}"',
-              updated,
-              count=1,
+              r'versionName\s*=\s*"[^"]*"', f'versionName = "{version_name}"', updated, count=1
           )
           if code_count != 1 or name_count != 1:
               print("ERROR: Could not locate versionCode/versionName in app/build.gradle.kts", file=sys.stderr)
               sys.exit(1)
 
           gradle_file.write_text(updated, encoding="utf-8")
-          print(f"Configured release build: tag={tag}, versionName={version_name}, versionCode={new_code}")
+          print(f"Configured build: tag={tag}, versionName={version_name}, versionCode={version_code}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"tag={tag}\n")
               fh.write(f"version_name={version_name}\n")
-              fh.write(f"version_code={new_code}\n")
+              fh.write(f"version_code={version_code}\n")
           PY
 
       - name: Grant execute permission for gradlew
@@ -124,7 +76,7 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Build hardened, signed Release APK
+      - name: Build hardened (R8) release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -151,14 +103,14 @@ jobs:
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_APK"
 
-      - name: Upload Release APK workflow artifact
+      - name: Upload release APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: AuraPodPro-release-${{ steps.version.outputs.tag }}
           path: ${{ steps.apk.outputs.apk_path }}
           retention-days: 90
 
-      - name: Publish Public GitHub Release with Signed APK
+      - name: Publish GitHub Release (latest) with APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -174,15 +126,16 @@ jobs:
           {
             echo "### AuraPod Pro ${TAG}"
             echo ""
-            if [ -n "$PREV_TAG" ]; then
+            if [ -n "$PREV_TAG" ] && git merge-base --is-ancestor "$PREV_TAG" HEAD 2>/dev/null; then
               git log "${PREV_TAG}..HEAD" --pretty=format:"• %s" --no-merges || true
             else
-              git log -n 10 --pretty=format:"• %s" --no-merges || true
+              git log -n 5 --pretty=format:"• %s" --no-merges || true
             fi
             echo ""
             echo ""
             echo "**Build Metadata**"
             echo "- Version: \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
             echo "- Hardening: R8 obfuscation, resource shrinking, HTTPS-only OTA verification"
             echo "- SHA-256: \`${SHA256}\`"
           } > "$NOTES_FILE"
