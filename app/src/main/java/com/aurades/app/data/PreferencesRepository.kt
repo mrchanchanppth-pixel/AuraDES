@@ -54,6 +54,7 @@ class PreferencesRepository(private val context: Context) {
         val FOCUS_SOUND_VOLUME = intPreferencesKey("focus_sound_volume")
         val AUDIO_BALANCE = intPreferencesKey("audio_balance")
         val AUDIO_BALANCE_NORMALIZED = floatPreferencesKey("audio_balance_normalized")
+        val BATTERY_OPT_PROMPTED = booleanPreferencesKey("battery_opt_prompted")
     }
 
     val preferencesFlow: Flow<PersistedPrefs> = context.auraPodDataStore.data
@@ -79,10 +80,10 @@ class PreferencesRepository(private val context: Context) {
             val persistedVocal = (prefs[Keys.VOCAL_CLARITY] ?: 62).coerceIn(0, 100)
 
             val naturalSubBass = (prefs[Keys.NATURAL_SUB_BASS]
-                ?: if (mode == SoundMode.NATURAL) persistedSubBass else SubBassPreset.BALANCED.targetPercent
+                ?: if (mode == SoundMode.NATURAL) persistedSubBass else SubBassPreset.OFF.targetPercent
                 ).coerceIn(0, 100)
             val naturalSurround = (prefs[Keys.NATURAL_SURROUND_WIDTH]
-                ?: if (mode == SoundMode.NATURAL) persistedSurround else SurroundPreset.NATURAL.targetPercent
+                ?: if (mode == SoundMode.NATURAL) persistedSurround else 0
                 ).coerceIn(0, 100)
             val naturalVocal = (prefs[Keys.NATURAL_VOCAL_CLARITY]
                 ?: if (mode == SoundMode.NATURAL) persistedVocal else VocalPreset.NATURAL.targetPercent
@@ -132,7 +133,8 @@ class PreferencesRepository(private val context: Context) {
                     prefs[Keys.AUDIO_BALANCE]
                         ?: prefs[Keys.AUDIO_BALANCE_NORMALIZED]?.let { (it * 50f).roundToInt() }
                         ?: 0
-                )
+                ),
+                batteryOptimizationPrompted = prefs[Keys.BATTERY_OPT_PROMPTED] ?: false
             )
         }
 
@@ -169,8 +171,8 @@ class PreferencesRepository(private val context: Context) {
         subBass: Int,
         surroundWidth: Int,
         vocalClarity: Int,
-        naturalSubBass: Int = SubBassPreset.BALANCED.targetPercent,
-        naturalSurroundWidth: Int = SurroundPreset.NATURAL.targetPercent,
+        naturalSubBass: Int = SubBassPreset.OFF.targetPercent,
+        naturalSurroundWidth: Int = 0,
         naturalVocalClarity: Int = VocalPreset.NATURAL.targetPercent,
         spatialSubBass: Int = SubBassPreset.PUNCHY.targetPercent,
         spatialSurroundWidth: Int = SurroundPreset.CINEMA_3D.targetPercent,
@@ -235,5 +237,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBackgroundService(enabled: Boolean) {
         context.auraPodDataStore.edit { it[Keys.BACKGROUND_SERVICE] = enabled }
+    }
+
+    suspend fun setBatteryOptimizationPrompted(prompted: Boolean) {
+        context.auraPodDataStore.edit { it[Keys.BATTERY_OPT_PROMPTED] = prompted }
     }
 }

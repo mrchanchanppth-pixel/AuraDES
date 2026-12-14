@@ -264,8 +264,14 @@ class AuraAudioEngine private constructor() {
             // 3. Apply 3-band Multi-Band Compressor (Low / Mid / High)
             dp.setMbcAllChannelsTo(buildMbcStage(profile))
 
-            // 4. Apply Output Limiter (-1.0 dB threshold, 10:1 ratio) to prevent 13mm driver clipping
+            // 4. Apply Output Limiter (-0.5 dB threshold, 10:1 ratio) to prevent 13mm driver clipping
             dp.setLimiterAllChannelsTo(buildLimiterStage(profile.limiter))
+
+            // 5. Explicitly re-verify DynamicsProcessing remains enabled after config updates
+            dp.enabled = true
+            if (!dp.enabled) {
+                dp.enabled = true
+            }
             true
         } catch (_: RuntimeException) {
             false
@@ -279,9 +285,13 @@ class AuraAudioEngine private constructor() {
             if (clamped <= 0) {
                 virtualizer.enabled = false
             } else {
-                virtualizer.enabled = true
                 if (virtualizer.strengthSupported) {
                     virtualizer.setStrength(clamped.toShort())
+                }
+                // Explicitly re-verify Virtualizer stays enabled after strength updates
+                virtualizer.enabled = true
+                if (!virtualizer.enabled) {
+                    virtualizer.enabled = true
                 }
             }
         } catch (_: RuntimeException) {

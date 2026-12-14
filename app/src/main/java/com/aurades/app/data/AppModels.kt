@@ -318,8 +318,8 @@ data class PersistedPrefs(
     val subBass: Int = 85,
     val surroundWidth: Int = 75,
     val vocalClarity: Int = 62,
-    val naturalSubBass: Int = SubBassPreset.BALANCED.targetPercent,
-    val naturalSurroundWidth: Int = SurroundPreset.NATURAL.targetPercent,
+    val naturalSubBass: Int = SubBassPreset.OFF.targetPercent,
+    val naturalSurroundWidth: Int = 0,
     val naturalVocalClarity: Int = VocalPreset.NATURAL.targetPercent,
     val spatialSubBass: Int = SubBassPreset.PUNCHY.targetPercent,
     val spatialSurroundWidth: Int = SurroundPreset.CINEMA_3D.targetPercent,
@@ -334,7 +334,8 @@ data class PersistedPrefs(
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
     val focusSoundVolume: Int = 65,
-    val audioBalance: Int = 0
+    val audioBalance: Int = 0,
+    val batteryOptimizationPrompted: Boolean = false
 ) {
     companion object {
         const val DEFAULT_DEVICE_NAME = "Aura fit D02"
@@ -352,9 +353,13 @@ data class AuraPodUiState(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val deviceName: String = PersistedPrefs.DEFAULT_DEVICE_NAME,
     val deviceMac: String = PersistedPrefs.DEFAULT_DEVICE_MAC,
-    val batteryLevel: Int = 60,
+    val batteryLevel: Int? = null,
+    val detectedAudioCodec: String? = null,
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
+    val isRealBluetoothConnected: Boolean = false,
+    val isDemoMode: Boolean = false,
+    val batteryOptimizationPrompted: Boolean = false,
     val soundMode: SoundMode = SoundMode.AI_ADAPTIVE,
     val lastManualSoundMode: SoundMode = SoundMode.SPATIAL_3D,
     val aiAutoTune: Boolean = true,
@@ -362,8 +367,8 @@ data class AuraPodUiState(
     val subBass: Int = 85,
     val surroundWidth: Int = 75,
     val vocalClarity: Int = 62,
-    val naturalSubBass: Int = SubBassPreset.BALANCED.targetPercent,
-    val naturalSurroundWidth: Int = SurroundPreset.NATURAL.targetPercent,
+    val naturalSubBass: Int = SubBassPreset.OFF.targetPercent,
+    val naturalSurroundWidth: Int = 0,
     val naturalVocalClarity: Int = VocalPreset.NATURAL.targetPercent,
     val spatialSubBass: Int = SubBassPreset.PUNCHY.targetPercent,
     val spatialSurroundWidth: Int = SurroundPreset.CINEMA_3D.targetPercent,

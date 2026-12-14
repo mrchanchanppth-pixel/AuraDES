@@ -7,6 +7,7 @@ import com.aurades.app.BuildConfig
 import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SpeakerCleanerEngine
+import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
@@ -14,6 +15,7 @@ import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
+import com.aurades.app.data.PersistedPrefs
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.SoundMode
@@ -47,6 +49,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private val safeVolumeController = SafeVolumeController.getInstance(application.applicationContext)
     private val auraAudioEngine = AuraAudioEngine.getInstance()
     private val speakerCleanerEngine = SpeakerCleanerEngine()
+    private val bluetoothMonitor = BluetoothDeviceMonitor.getInstance(application.applicationContext)
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
     val uiState: StateFlow<AuraPodUiState> = _uiState.asStateFlow()
@@ -61,12 +64,59 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var balancePersistJob: Job? = null
     private var speakerCleanJob: Job? = null
     private var manualCheckProgressJob: Job? = null
+    private var lastRealBtConnected: Boolean = false
 
     init {
+        bluetoothMonitor.startMonitoring()
+        observeBluetoothState()
         observeSleepTimerState()
         observeFocusSoundState()
         hydrateInitialState()
         checkForUpdates(isManual = false)
+    }
+
+    private fun observeBluetoothState() {
+        viewModelScope.launch {
+            bluetoothMonitor.state.collect { bt ->
+                val becameConnected = !lastRealBtConnected && bt.isConnected
+                lastRealBtConnected = bt.isConnected
+
+                _uiState.update { current ->
+                    val realConnected = bt.isConnected
+                    val effectiveDemo = if (realConnected) false else current.isDemoMode
+                    val effectiveName = when {
+                        realConnected && !bt.connectedDeviceName.isNullOrBlank() -> bt.connectedDeviceName
+                        !realConnected && !bt.pairedDeviceName.isNullOrBlank() -> bt.pairedDeviceName
+                        else -> current.deviceName
+                    }
+                    val effectiveMac = bt.connectedDeviceAddress
+                        ?: bt.pairedDeviceAddress
+                        ?: current.deviceMac
+
+                    current.copy(
+                        deviceName = effectiveName,
+                        deviceMac = effectiveMac,
+                        batteryLevel = if (realConnected) bt.batteryPercent else null,
+                        detectedAudioCodec = if (realConnected) bt.activeCodecLabel else null,
+                        isRealBluetoothConnected = realConnected,
+                        isDemoMode = effectiveDemo,
+                        isConnected = realConnected || effectiveDemo,
+                        isConnecting = if (realConnected) false else current.isConnecting
+                    )
+                }
+
+                if (becameConnected && _uiState.value.isLoaded && _uiState.value.autoConnect) {
+                    applyCurrentDspTuning()
+                    safeVolumeController.enforceIfNeeded(bypassRoutingCheck = false)
+                    if (_uiState.value.backgroundService) {
+                        AuraAudioService.start(
+                            getApplication<Application>().applicationContext,
+                            _uiState.value.soundMode
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun observeSleepTimerState() {
@@ -131,6 +181,16 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 SoundMode.SPATIAL_3D -> prefs.spatialVocalClarity
             }
 
+            val btSnap = bluetoothMonitor.state.value
+            val hydratedName = when {
+                btSnap.isConnected && !btSnap.connectedDeviceName.isNullOrBlank() -> btSnap.connectedDeviceName
+                !btSnap.pairedDeviceName.isNullOrBlank() -> btSnap.pairedDeviceName
+                else -> prefs.deviceName
+            }
+            val hydratedMac = btSnap.connectedDeviceAddress
+                ?: btSnap.pairedDeviceAddress
+                ?: PersistedPrefs.DEFAULT_DEVICE_MAC
+
             _uiState.update { current ->
                 current.copy(
                     isLoaded = true,
@@ -140,7 +200,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     permLiveSoundAnalyzer = prefs.permLiveSoundAnalyzer,
                     accentColor = prefs.accentColor,
                     language = prefs.language,
-                    deviceName = prefs.deviceName,
+                    deviceName = hydratedName,
+                    deviceMac = hydratedMac,
+                    batteryLevel = if (btSnap.isConnected) btSnap.batteryPercent else null,
+                    detectedAudioCodec = if (btSnap.isConnected) btSnap.activeCodecLabel else null,
+                    isRealBluetoothConnected = btSnap.isConnected,
+                    isConnected = btSnap.isConnected || current.isDemoMode,
+                    batteryOptimizationPrompted = prefs.batteryOptimizationPrompted,
                     soundMode = prefs.soundMode,
                     lastManualSoundMode = prefs.lastManualSoundMode,
                     aiAutoTune = isAi,
@@ -185,7 +251,9 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyImmediately = false
             )
             auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
-            applyCurrentDspTuning()
+            if (prefs.autoConnect || btSnap.isConnected) {
+                applyCurrentDspTuning()
+            }
             if (prefs.backgroundService) {
                 AuraAudioService.start(getApplication<Application>().applicationContext, prefs.soundMode)
             }
@@ -241,6 +309,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 onboardingCompleted = false,
                 isConnected = false,
+                isDemoMode = false,
                 isConnecting = false
             )
         }
@@ -250,21 +319,56 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         onReset()
     }
 
-    // --- Screen 2: Scanning & Connection ---
+    // --- Screen 2: Scanning & Real Bluetooth Connection ---
 
     fun connectToPairedDevice(onConnected: () -> Unit) {
         if (_uiState.value.isConnecting) return
-        connectJob?.cancel()
-        connectJob = viewModelScope.launch {
-            _uiState.update { it.copy(isConnecting = true) }
-            delay(800L)
+        val context = getApplication<Application>().applicationContext
+        bluetoothMonitor.refresh()
+
+        if (bluetoothMonitor.state.value.isConnected) {
             _uiState.update {
                 it.copy(
                     isConnecting = false,
-                    isConnected = true
+                    isConnected = true,
+                    isRealBluetoothConnected = true,
+                    isDemoMode = false
                 )
             }
+            applyCurrentDspTuning()
             onConnected()
+            return
+        }
+
+        val initiatedDirectConnect = bluetoothMonitor.requestConnect(context)
+        if (!initiatedDirectConnect) {
+            // Android 15 restricted direct connect() -> opened system Bluetooth settings cleanly
+            return
+        }
+
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
+            _uiState.update { it.copy(isConnecting = true) }
+            // Wait briefly for real A2DP profile callback; fallback cleanly if headset is powered off
+            repeat(12) {
+                delay(300L)
+                bluetoothMonitor.refresh()
+                if (bluetoothMonitor.state.value.isConnected) {
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            isConnected = true,
+                            isRealBluetoothConnected = true,
+                            isDemoMode = false
+                        )
+                    }
+                    applyCurrentDspTuning()
+                    onConnected()
+                    return@launch
+                }
+            }
+            _uiState.update { it.copy(isConnecting = false) }
+            bluetoothMonitor.openBluetoothSettings(context)
         }
     }
 
@@ -273,21 +377,55 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 isConnecting = false,
+                isDemoMode = true,
                 isConnected = true
             )
         }
         onConnected()
     }
 
+    fun exitDemoModeIfActive() {
+        if (_uiState.value.isDemoMode) {
+            _uiState.update {
+                it.copy(
+                    isDemoMode = false,
+                    isConnected = it.isRealBluetoothConnected
+                )
+            }
+        }
+    }
+
     fun forgetDevice(onForgotten: () -> Unit) {
         cancelUtilityTimers()
+        val wasDemoOnly = _uiState.value.isDemoMode && !_uiState.value.isRealBluetoothConnected
+        if (!wasDemoOnly) {
+            bluetoothMonitor.forgetCurrentDevice(getApplication<Application>().applicationContext)
+        }
         _uiState.update {
             it.copy(
                 isConnected = false,
-                isConnecting = false
+                isDemoMode = false,
+                isRealBluetoothConnected = false,
+                isConnecting = false,
+                batteryLevel = null,
+                detectedAudioCodec = null
             )
         }
         onForgotten()
+    }
+
+    fun onRuntimePermissionsUpdated() {
+        bluetoothMonitor.onPermissionStatusChanged()
+        val snap = _uiState.value
+        if (snap.isLoaded && snap.backgroundService && !AuraAudioService.isRunning) {
+            AuraAudioService.start(getApplication<Application>().applicationContext, snap.soundMode)
+        }
+    }
+
+    fun markBatteryOptimizationPrompted() {
+        if (_uiState.value.batteryOptimizationPrompted) return
+        _uiState.update { it.copy(batteryOptimizationPrompted = true) }
+        viewModelScope.launch { repository.setBatteryOptimizationPrompted(true) }
     }
 
     private fun cancelUtilityTimers() {
@@ -883,6 +1021,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAppResumed() {
+        bluetoothMonitor.refresh()
         safeVolumeController.enforceIfNeeded(bypassRoutingCheck = false)
         val snap = _uiState.value
         if (snap.isLoaded) {

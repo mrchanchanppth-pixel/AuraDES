@@ -49,6 +49,7 @@ data class AppStrings(
     val previewDemoMode: String,
 
     // Screen 3: Device Control ("Aura fit D02")
+    val connectedStatusOnly: String,
     val connectedBatteryTemplate: String,
     val soundModeHeader: String,
     val soundModeNatural: String,
@@ -375,6 +376,7 @@ val EnglishStrings = AppStrings(
     connecting = "Connecting...",
     previewDemoMode = "Preview Demo Mode",
 
+    connectedStatusOnly = "Connected",
     connectedBatteryTemplate = "Connected • %d%% Battery",
     soundModeHeader = "SOUND MODE",
     soundModeNatural = "Natural",
@@ -578,6 +580,7 @@ val KhmerStrings = AppStrings(
     connecting = "កំពុងភ្ជាប់...",
     previewDemoMode = "សាកល្បងមុខងារគំរូ",
 
+    connectedStatusOnly = "បានភ្ជាប់",
     connectedBatteryTemplate = "បានភ្ជាប់ • ថ្ម %d%%",
     soundModeHeader = "របៀបសំឡេង",
     soundModeNatural = "ធម្មជាតិ",

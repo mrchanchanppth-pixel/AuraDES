@@ -1,8 +1,14 @@
 package com.aurades.app
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aurades.app.data.FocusSoundOption
@@ -77,9 +85,21 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
     val strings = stringsForLanguage(uiState.language)
     val context = LocalContext.current
     var askedNotificationPermission by remember { mutableStateOf(false) }
+    var askedStartupPermissions by remember { mutableStateOf(false) }
+    var startupPermissionsResolved by remember { mutableStateOf(false) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* Foreground services run regardless; ongoing notification shows automatically if granted */ }
+    ) {
+        viewModel.onRuntimePermissionsUpdated()
+    }
+
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        startupPermissionsResolved = true
+        viewModel.onRuntimePermissionsUpdated()
+    }
 
     fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -94,6 +114,58 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
         }
     }
 
+    fun requestEssentialPermissionsIfNeeded() {
+        val missing = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        if (missing.isNotEmpty()) {
+            askedNotificationPermission = true
+            startupPermissionsLauncher.launch(missing.toTypedArray())
+        } else {
+            startupPermissionsResolved = true
+            viewModel.onRuntimePermissionsUpdated()
+        }
+    }
+
+    // Standard Android 15 startup runtime permissions (POST_NOTIFICATIONS + BLUETOOTH_CONNECT)
+    LaunchedEffect(uiState.isLoaded) {
+        if (uiState.isLoaded && !askedStartupPermissions) {
+            askedStartupPermissions = true
+            requestEssentialPermissionsIfNeeded()
+        }
+    }
+
+    // One-time non-intrusive battery optimization exemption prompt for Funtouch OS 15 background DSP
+    LaunchedEffect(uiState.isLoaded, uiState.onboardingCompleted, uiState.batteryOptimizationPrompted, startupPermissionsResolved) {
+        if (uiState.isLoaded &&
+            uiState.onboardingCompleted &&
+            startupPermissionsResolved &&
+            !uiState.batteryOptimizationPrompted
+        ) {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val alreadyIgnoring = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+            viewModel.markBatteryOptimizationPrompted()
+            if (!alreadyIgnoring) {
+                requestIgnoreBatteryOptimizationsSafely(context)
+            }
+        }
+    }
+
     AuraPodTheme(accentColorOption = uiState.accentColor) {
         CompositionLocalProvider(LocalAppStrings provides strings) {
             Box(
@@ -103,10 +175,44 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
             ) {
                 if (uiState.isLoaded) {
                     val navController = rememberNavController()
+                    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentRoute = currentBackStackEntry?.destination?.route
                     val startDestination = if (uiState.onboardingCompleted) {
                         AuraRoutes.SCANNING
                     } else {
                         AuraRoutes.ONBOARDING
+                    }
+
+                    // Auto-transition Scanning <-> Connected when real Bluetooth earbuds connect or disconnect
+                    var lastHandledRealConnected by remember { mutableStateOf(false) }
+                    LaunchedEffect(
+                        currentRoute,
+                        uiState.isRealBluetoothConnected,
+                        uiState.autoConnect,
+                        uiState.isDemoMode,
+                        uiState.onboardingCompleted
+                    ) {
+                        if (!uiState.onboardingCompleted || currentRoute == null) return@LaunchedEffect
+
+                        if (uiState.isRealBluetoothConnected && !lastHandledRealConnected) {
+                            lastHandledRealConnected = true
+                            if (uiState.autoConnect && currentRoute == AuraRoutes.SCANNING) {
+                                navController.navigate(AuraRoutes.CONNECTED) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        } else if (!uiState.isRealBluetoothConnected && lastHandledRealConnected) {
+                            lastHandledRealConnected = false
+                            val isOnDeviceFlow = currentRoute == AuraRoutes.CONNECTED ||
+                                currentRoute.startsWith("tuning_") ||
+                                currentRoute.startsWith("utility_")
+                            if (!uiState.isDemoMode && isOnDeviceFlow) {
+                                navController.popBackStack(
+                                    route = AuraRoutes.SCANNING,
+                                    inclusive = false
+                                )
+                            }
+                        }
                     }
 
                     val iosPushSpec = spring<IntOffset>(
@@ -176,7 +282,10 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         composable(AuraRoutes.CONNECTED) {
                             ConnectedScreen(
                                 uiState = uiState,
-                                onBackToDevices = { navController.popBackStack() },
+                                onBackToDevices = {
+                                    viewModel.exitDemoModeIfActive()
+                                    navController.popBackStack()
+                                },
                                 onOpenSettings = {
                                     navController.navigate(AuraRoutes.SETTINGS_FROM_DEVICE) {
                                         launchSingleTop = true
@@ -393,6 +502,26 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     onExitPreview = viewModel::dismissPreviewUpdate
                 )
             }
+        }
+    }
+}
+
+@SuppressLint("BatteryLife")
+private fun requestIgnoreBatteryOptimizationsSafely(context: Context) {
+    try {
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(directIntent)
+    } catch (_: Exception) {
+        try {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+        } catch (_: Exception) {
+            // Ignore on restricted OEM builds
         }
     }
 }

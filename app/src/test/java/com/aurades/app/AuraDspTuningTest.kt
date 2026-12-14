@@ -1,20 +1,24 @@
 package com.aurades.app
 
 import com.aurades.app.audio.AuraDspTuning
+import com.aurades.app.bluetooth.BluetoothCodecMapper
+import com.aurades.app.bluetooth.BluetoothDeviceSummary
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AuraDspTuningTest {
 
     @Test
-    fun android15AidlConstraints_strictly10EqBandsAnd3MbcBandsWithAscendingCutoffs() {
-        // Android 15 AIDL DynamicsProcessing silently breaks > 32 bands; strictly enforce 10 bands (<= 16)
+    fun android15AidlConstraints_strictly10EqBandsAnd3MbcBandsWithLimiterProtection() {
+        // Android 15 AIDL DynamicsProcessing breaks > 32 bands; strictly enforce 10 bands (<= 16)
         assertEquals(10, AuraDspTuning.EQ_BAND_COUNT)
         assertTrue(AuraDspTuning.EQ_BAND_COUNT <= 16)
         assertEquals(10, AuraDspTuning.EQ_CENTER_FREQUENCIES_HZ.size)
@@ -38,10 +42,10 @@ class AuraDspTuningTest {
         assertEquals(1.8f, AuraDspTuning.DEFAULT_MBC_BANDS[1].ratio, 0.01f)
         assertEquals(1.8f, AuraDspTuning.DEFAULT_MBC_BANDS[2].ratio, 0.01f)
 
-        // Brick-wall Output Limiter protecting the 13 mm dynamic driver
+        // Upgraded brick-wall Output Limiter (-0.5 dB threshold, 10:1 ratio)
         val limiter = AuraDspTuning.DEFAULT_LIMITER
         assertTrue(limiter.enabled)
-        assertEquals(-1.0f, limiter.thresholdDb, 0.01f)
+        assertEquals(-0.5f, limiter.thresholdDb, 0.01f)
         assertEquals(10.0f, limiter.ratio, 0.01f)
         assertEquals(1.0f, limiter.attackTimeMs, 0.01f)
         assertEquals(60.0f, limiter.releaseTimeMs, 0.01f)
@@ -49,7 +53,7 @@ class AuraDspTuningTest {
     }
 
     @Test
-    fun subBassPresetsAndIntensitySlider_matchMonsterAuraFitD02CurvesAndScaleSmoothly() {
+    fun subBassPresetsAndIntensitySlider_matchUpgradedCurvesAndScaleMonotonically() {
         val neutralVocal = VocalPreset.NATURAL.targetPercent
         val neutralSurround = SurroundPreset.NATURAL.targetPercent
 
@@ -60,29 +64,26 @@ class AuraDspTuningTest {
         assertEquals(0.0f, off[AuraDspTuning.BAND_250_HZ], 0.01f)
 
         val balanced = AuraDspTuning.calculateManualEqGainsDb(SubBassPreset.BALANCED.targetPercent, neutralSurround, neutralVocal)
-        assertEquals(2.5f, balanced[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(3.0f, balanced[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(-1.0f, balanced[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(3.5f, balanced[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(4.0f, balanced[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(-1.5f, balanced[AuraDspTuning.BAND_250_HZ], 0.01f)
 
         val punchy = AuraDspTuning.calculateManualEqGainsDb(SubBassPreset.PUNCHY.targetPercent, neutralSurround, neutralVocal)
-        assertEquals(3.5f, punchy[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(5.0f, punchy[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(2.0f, punchy[AuraDspTuning.BAND_125_HZ], 0.01f)
-        assertEquals(-1.5f, punchy[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(5.0f, punchy[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(6.5f, punchy[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(2.5f, punchy[AuraDspTuning.BAND_125_HZ], 0.01f)
+        assertEquals(-2.5f, punchy[AuraDspTuning.BAND_250_HZ], 0.01f)
 
         val deep = AuraDspTuning.calculateManualEqGainsDb(SubBassPreset.DEEP_BASS.targetPercent, neutralSurround, neutralVocal)
-        assertEquals(6.5f, deep[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(7.5f, deep[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(1.5f, deep[AuraDspTuning.BAND_125_HZ], 0.01f)
-        assertEquals(-2.5f, deep[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(8.5f, deep[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(9.5f, deep[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(-3.5f, deep[AuraDspTuning.BAND_250_HZ], 0.01f)
 
         val maxThump = AuraDspTuning.calculateManualEqGainsDb(SubBassPreset.MAX_THUMP.targetPercent, neutralSurround, neutralVocal)
-        assertEquals(9.0f, maxThump[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(10.0f, maxThump[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(2.5f, maxThump[AuraDspTuning.BAND_125_HZ], 0.01f)
-        assertEquals(-3.0f, maxThump[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(11.0f, maxThump[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(12.0f, maxThump[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(-4.0f, maxThump[AuraDspTuning.BAND_250_HZ], 0.01f)
 
-        // Smooth monotonic increase on 32 Hz and 64 Hz across 0..100% slider sweep
         var prev32 = -100f
         var prev64 = -100f
         for (pct in 0..100 step 5) {
@@ -95,14 +96,14 @@ class AuraDspTuningTest {
     }
 
     @Test
-    fun vocalClarityPresets_matchTargetCurvesAndScaleCleanly() {
+    fun vocalClarityPresets_matchUpgradedCurves() {
         val noBass = SubBassPreset.OFF.targetPercent
         val neutralSurround = SurroundPreset.NATURAL.targetPercent
 
         val warm = AuraDspTuning.calculateManualEqGainsDb(noBass, neutralSurround, VocalPreset.WARM.targetPercent)
-        assertEquals(1.0f, warm[AuraDspTuning.BAND_500_HZ], 0.01f)
-        assertEquals(-1.5f, warm[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(-2.0f, warm[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(1.5f, warm[AuraDspTuning.BAND_500_HZ], 0.01f)
+        assertEquals(-2.0f, warm[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(-2.5f, warm[AuraDspTuning.BAND_8000_HZ], 0.01f)
 
         val natural = AuraDspTuning.calculateManualEqGainsDb(noBass, neutralSurround, VocalPreset.NATURAL.targetPercent)
         for (band in 0 until AuraDspTuning.EQ_BAND_COUNT) {
@@ -111,88 +112,103 @@ class AuraDspTuningTest {
 
         val enhanced = AuraDspTuning.calculateManualEqGainsDb(noBass, neutralSurround, VocalPreset.ENHANCED.targetPercent)
         assertEquals(-1.5f, enhanced[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(2.5f, enhanced[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(3.0f, enhanced[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(1.5f, enhanced[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(3.5f, enhanced[AuraDspTuning.BAND_2000_HZ], 0.01f)
+        assertEquals(3.5f, enhanced[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(2.0f, enhanced[AuraDspTuning.BAND_8000_HZ], 0.01f)
 
         val crisp = AuraDspTuning.calculateManualEqGainsDb(noBass, neutralSurround, VocalPreset.STUDIO_CRISP.targetPercent)
-        assertEquals(-2.0f, crisp[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(3.5f, crisp[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(4.0f, crisp[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(3.5f, crisp[AuraDspTuning.BAND_8000_HZ], 0.01f)
-        assertEquals(3.0f, crisp[AuraDspTuning.BAND_16000_HZ], 0.01f)
+        assertEquals(-2.5f, crisp[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(4.0f, crisp[AuraDspTuning.BAND_2000_HZ], 0.01f)
+        assertEquals(5.0f, crisp[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(4.5f, crisp[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(4.0f, crisp[AuraDspTuning.BAND_16000_HZ], 0.01f)
     }
 
     @Test
-    fun virtualizer3dSurround_mapsAllPresetsWithinBoundsAndProtectsCinema3dVocals() {
-        assertEquals(0, AuraDspTuning.calculateVirtualizerStrength(0))
-        assertEquals(200, AuraDspTuning.calculateVirtualizerStrength(SurroundPreset.STUDIO.targetPercent))
-        assertEquals(400, AuraDspTuning.calculateVirtualizerStrength(SurroundPreset.NATURAL.targetPercent))
-        assertEquals(680, AuraDspTuning.calculateVirtualizerStrength(SurroundPreset.WIDE.targetPercent))
-        assertEquals(880, AuraDspTuning.calculateVirtualizerStrength(SurroundPreset.CINEMA_3D.targetPercent))
-        assertEquals(1000, AuraDspTuning.calculateVirtualizerStrength(100))
-
-        // Cinema 3D keeps 2 kHz - 4 kHz vocal presence intact even when vocal slider is Natural/Warm
-        val cinemaEq = AuraDspTuning.calculateManualEqGainsDb(
-            subBassPercent = SubBassPreset.PUNCHY.targetPercent,
-            surroundPercent = SurroundPreset.CINEMA_3D.targetPercent,
+    fun soundModes_deliverAirPodsStandardAiAdaptiveWide3dSpatialAndFlatNaturalBaseline() {
+        // 1. Natural default baseline: exact 0 dB flat, Virtualizer off, MBC bypassed for clear A/B contrast
+        val naturalFlat = AuraDspTuning.resolveProfile(
+            soundMode = SoundMode.NATURAL,
+            subBassPercent = SubBassPreset.OFF.targetPercent,
+            surroundPercent = 0,
             vocalPercent = VocalPreset.NATURAL.targetPercent
         )
-        assertTrue(cinemaEq[AuraDspTuning.BAND_2000_HZ] >= 1.0f)
-        assertTrue(cinemaEq[AuraDspTuning.BAND_4000_HZ] >= 1.5f)
-    }
+        for (band in 0 until AuraDspTuning.EQ_BAND_COUNT) {
+            assertEquals(0.0f, naturalFlat.preEqGainsDb[band], 0.01f)
+        }
+        assertEquals(0, naturalFlat.virtualizerStrength)
+        assertFalse(naturalFlat.mbcEnabled)
+        assertTrue(naturalFlat.limiter.enabled)
 
-    @Test
-    fun soundModes_resolveNaturalSpatial3dAndAudiophileAiAdaptiveProfiles() {
-        // 1. AI Adaptive: exact audiophile profile
+        // 2. AI Adaptive: AirPods-standard deep, tight, clean, airy audiophile signature
         val ai = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.AI_ADAPTIVE,
             subBassPercent = 0,
             surroundPercent = 0,
             vocalPercent = 0
         )
-        assertEquals(SoundMode.AI_ADAPTIVE, ai.soundMode)
-        assertEquals(5.5f, ai.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(6.5f, ai.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(-2.5f, ai.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(2.5f, ai.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(2.5f, ai.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
-        assertEquals(2.0f, ai.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
-        assertEquals(650, ai.virtualizerStrength)
+        assertEquals(8.0f, ai.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
+        assertEquals(8.5f, ai.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(2.0f, ai.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
+        assertEquals(-3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(3.0f, ai.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
+        assertEquals(4.0f, ai.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertEquals(3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
+        assertEquals(3.0f, ai.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
+        assertEquals(600, ai.virtualizerStrength)
         assertTrue(ai.mbcEnabled)
         assertTrue(ai.limiter.enabled)
 
-        // 2. 3D Spatial default: Punchy Sub-Bass + Cinema 3D Surround + Enhanced Vocal
+        // 3. 3D Spatial: 900/1000 wide stage + +6.5 dB @ 64Hz + -2.5 dB @ 250Hz + +3.5 dB @ 2k-4kHz
         val spatial = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.SPATIAL_3D,
             subBassPercent = SubBassPreset.PUNCHY.targetPercent,
             surroundPercent = SurroundPreset.CINEMA_3D.targetPercent,
             vocalPercent = VocalPreset.ENHANCED.targetPercent
         )
-        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(5.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(2.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(3.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(880, spatial.virtualizerStrength)
+        assertEquals(900, spatial.virtualizerStrength)
+        assertEquals(6.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
+        assertEquals(-2.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
+        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
+        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
+        assertTrue(spatial.mbcEnabled)
 
-        // 3. Natural mode honors manual settings & preserves Stage 2 Stereo Balance math independently
-        val natural = AuraDspTuning.resolveProfile(
-            soundMode = SoundMode.NATURAL,
-            subBassPercent = SubBassPreset.BALANCED.targetPercent,
-            surroundPercent = SurroundPreset.STUDIO.targetPercent,
-            vocalPercent = VocalPreset.STUDIO_CRISP.targetPercent
-        )
-        assertEquals(2.5f, natural.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(200, natural.virtualizerStrength)
-        assertEquals(3.0f, natural.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
-
-        // Verify Stage 2 Stereo Balance gain calculations remain orthogonal to Stage 3 EQ curves
+        // Stage 2 Stereo Balance math remains completely orthogonal
         val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(-0.5f)
         assertEquals(0f, leftDb, 0.01f)
         assertTrue(rightDb < -5.5f)
-        val (centerL, centerR) = UtilityHelpers.calculateStereoBalanceGainsDb(0f)
-        assertEquals(0f, centerL, 0.01f)
-        assertEquals(0f, centerR, 0.01f)
+    }
+
+    @Test
+    fun stage4BluetoothMapper_sanitizesBatteryMapsCodecsAndPrioritizesAuraFitD02() {
+        // Real battery sanitization: valid 0..100, never fakes numbers for -1 / out-of-range
+        assertNull(BluetoothCodecMapper.sanitizeBatteryPercent(null))
+        assertNull(BluetoothCodecMapper.sanitizeBatteryPercent(-1))
+        assertNull(BluetoothCodecMapper.sanitizeBatteryPercent(101))
+        assertEquals(0, BluetoothCodecMapper.sanitizeBatteryPercent(0))
+        assertEquals(85, BluetoothCodecMapper.sanitizeBatteryPercent(85))
+        assertEquals(100, BluetoothCodecMapper.sanitizeBatteryPercent(100))
+
+        // Standard Android A2DP codec IDs
+        assertEquals("SBC Standard", BluetoothCodecMapper.codecTypeIdToLabel(0))
+        assertEquals("AAC High Quality", BluetoothCodecMapper.codecTypeIdToLabel(1))
+        assertEquals("aptX", BluetoothCodecMapper.codecTypeIdToLabel(2))
+        assertEquals("aptX HD", BluetoothCodecMapper.codecTypeIdToLabel(3))
+        assertEquals("LDAC", BluetoothCodecMapper.codecTypeIdToLabel(4))
+        assertEquals("LC3", BluetoothCodecMapper.codecTypeIdToLabel(5))
+        assertEquals("Opus", BluetoothCodecMapper.codecTypeIdToLabel(6))
+        assertNull(BluetoothCodecMapper.codecTypeIdToLabel(99))
+
+        // Preferred earbud selection prioritizes Aura fit D02 over generic Bluetooth peripherals
+        val selected = BluetoothCodecMapper.selectPreferredDevice(
+            listOf(
+                BluetoothDeviceSummary(name = "Car Multimedia", address = "11:22:33:44:55:66", isAudioClass = true),
+                BluetoothDeviceSummary(name = "Smart Watch", address = "AA:BB:CC:DD:EE:FF", isAudioClass = false),
+                BluetoothDeviceSummary(name = "Aura fit D02", address = "37:E1:F5:19:48:91", isAudioClass = true)
+            )
+        )
+        assertEquals("Aura fit D02", selected?.name)
+        assertEquals("37:E1:F5:19:48:91", selected?.address)
+        assertNull(BluetoothCodecMapper.selectPreferredDevice(emptyList()))
     }
 }

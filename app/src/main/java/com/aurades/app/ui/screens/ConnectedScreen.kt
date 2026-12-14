@@ -141,13 +141,22 @@ fun ConnectedScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = strings.connectedBatteryTemplate.format(uiState.batteryLevel),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                IosBatteryIndicator(levelPercent = uiState.batteryLevel)
+                val battery = uiState.batteryLevel
+                if (battery != null && battery in 0..100) {
+                    Text(
+                        text = strings.connectedBatteryTemplate.format(battery),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IosBatteryIndicator(levelPercent = battery)
+                } else {
+                    Text(
+                        text = strings.connectedStatusOnly,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(22.dp))
@@ -358,7 +367,7 @@ fun ConnectedScreen(
 
                     IosSettingsRow(
                         title = strings.audioCodecLabel,
-                        valueText = if (uiState.forceAacHd) {
+                        valueText = uiState.detectedAudioCodec ?: if (uiState.forceAacHd) {
                             strings.codecAacHighQuality
                         } else {
                             strings.codecSbcStandard
