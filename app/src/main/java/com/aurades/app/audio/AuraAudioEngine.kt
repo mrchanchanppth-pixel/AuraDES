@@ -1,6 +1,8 @@
 package com.aurades.app.audio
 
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.Virtualizer
+import com.aurades.app.data.SoundMode
 import com.aurades.app.data.UtilityHelpers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -8,26 +10,40 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
- * Reusable process-wide Android DSP manager built around API 28+ [DynamicsProcessing].
+ * Reusable process-wide Android DSP manager built around API 28+ [DynamicsProcessing] and [Virtualizer].
  *
- * Stage 2 uses channel input gain (channel 0 = Left, channel 1 = Right) for smooth Stereo Balance,
- * while pre-allocating a neutral 5-band Pre-EQ and Limiter layout so Stage 3 (Sub-Bass, 3D Spatial,
- * Vocal Clarity) can share the exact same DynamicsProcessing instance per session without conflicts.
+ * Shares a single Android 15-safe 10-band Pre-EQ + 3-band MBC + Output Limiter [DynamicsProcessing]
+ * instance per audio session so Stage 2 (Stereo Balance L/R inputGain) and Stage 3 (Sub-Bass,
+ * Vocal Clarity, Sound Modes, 3D Surround Width) operate atomically without conflicting effects.
  */
 class AuraAudioEngine private constructor() {
 
+    private data class SessionEffects(
+        val dynamicsProcessing: DynamicsProcessing?,
+        val virtualizer: Virtualizer?
+    )
+
     private val lock = Any()
-    private val effectsBySession = LinkedHashMap<Int, DynamicsProcessing>()
+    private val sessionsById = LinkedHashMap<Int, SessionEffects>()
 
     @Volatile
     private var normalizedBalance: Float = 0f
+
+    @Volatile
+    private var activeProfile: AuraDspProfile = AuraDspTuning.resolveProfile(
+        soundMode = SoundMode.AI_ADAPTIVE,
+        subBassPercent = 85,
+        surroundPercent = 75,
+        vocalPercent = 62
+    )
 
     private val _stereoBalanceFlow = MutableStateFlow(0f)
     val stereoBalanceFlow: StateFlow<Float> = _stereoBalanceFlow.asStateFlow()
 
     /**
-     * Applies Stereo Balance across global session 0 (external media playback) and any attached
-     * app-owned audio sessions. Range: -1.0f (Full Left) .. 0.0f (Center) .. +1.0f (Full Right).
+     * Applies Stage 2 Stereo Balance across global session 0 and all attached media sessions
+     * without disturbing the active 10-band EQ, 3-band MBC, Output Limiter, or Virtualizer.
+     * Range: -1.0f (Full Left) .. 0.0f (Center) .. +1.0f (Full Right).
      */
     fun setStereoBalance(balance: Float) {
         val clamped = balance.coerceIn(-1f, 1f)
@@ -36,62 +52,155 @@ class AuraAudioEngine private constructor() {
         synchronized(lock) {
             normalizedBalance = clean
             _stereoBalanceFlow.value = clean
-
-            // Lazily ensure global output mix session 0 is attached when balance is configured
             ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
-            applyBalanceToAllSessionsLocked()
+            applyStateToAllSessionsLocked()
         }
     }
 
     fun getNormalizedBalance(): Float = normalizedBalance
 
     /**
-     * Attaches a shared [DynamicsProcessing] instance to an app-owned audio session
-     * (e.g., FocusSoundService's AudioTrack). Returns true if DynamicsProcessing attached
-     * successfully so callers know whether HAL-level balance is active for that session.
+     * Applies Stage 3 real-time Sound Mode & Tuning DSP (10-band Pre-EQ, 3-band MBC, Output Limiter,
+     * and Virtualizer) across global session 0 and all attached media sessions while strictly preserving
+     * Stage 2 Stereo Balance channel gains.
+     */
+    fun applySoundTuning(
+        soundMode: SoundMode,
+        subBassPercent: Int,
+        surroundPercent: Int,
+        vocalPercent: Int
+    ) {
+        val resolved = AuraDspTuning.resolveProfile(
+            soundMode = soundMode,
+            subBassPercent = subBassPercent,
+            surroundPercent = surroundPercent,
+            vocalPercent = vocalPercent
+        )
+        synchronized(lock) {
+            activeProfile = resolved
+            ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
+            applyStateToAllSessionsLocked()
+        }
+    }
+
+    fun getCurrentProfile(): AuraDspProfile = activeProfile
+
+    /**
+     * Attaches the shared [DynamicsProcessing] + [Virtualizer] stack to a media or app-owned
+     * audio session (Spotify, YouTube, FocusSoundService, etc.).
+     * Returns true if [DynamicsProcessing] attached cleanly on that session.
      */
     fun attachAudioSession(audioSessionId: Int): Boolean {
         if (audioSessionId < 0) return false
         synchronized(lock) {
-            val dp = ensureSessionLocked(audioSessionId) ?: return false
-            applyBalanceToEffect(dp, normalizedBalance)
-            return true
+            val bundle = ensureSessionLocked(audioSessionId)
+            if (bundle != null) {
+                applyStateToSessionBundle(bundle)
+            }
+            return bundle?.dynamicsProcessing != null
         }
     }
 
     /**
-     * Detaches and releases a per-session [DynamicsProcessing] instance when its AudioTrack stops.
-     * Global session 0 is kept managed by [AuraAudioEngine] for system-wide media balance.
+     * Detaches and cleanly releases effects when a third-party or app audio session closes.
+     * Global output mix session 0 stays managed as fallback for apps without session broadcasts.
      */
     fun detachAudioSession(audioSessionId: Int) {
         if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION) return
         synchronized(lock) {
-            val removed = effectsBySession.remove(audioSessionId) ?: return
-            releaseEffectSafely(removed)
+            val removed = sessionsById.remove(audioSessionId) ?: return
+            releaseSessionEffectsSafely(removed)
         }
     }
 
     /**
-     * Exposes the shared [DynamicsProcessing] instance for a session so Stage 3 tuning controls
-     * can configure Pre-EQ / Limiter on the same effect without creating conflicting instances.
+     * Ensures global output mix session 0 is attached and active (for TikTok, browsers, etc.).
+     */
+    fun ensureGlobalSessionActive() {
+        synchronized(lock) {
+            val bundle = ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
+            if (bundle != null && !applyStateToSessionBundle(bundle)) {
+                sessionsById.remove(GLOBAL_OUTPUT_MIX_SESSION)?.let { releaseSessionEffectsSafely(it) }
+                ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)?.let { applyStateToSessionBundle(it) }
+            }
+        }
+    }
+
+    /**
+     * Releases and cleanly re-attaches all active session effects after Bluetooth audio route switches
+     * (e.g., Speaker <-> Monster Aura Fit D02 A2DP on Android 15 / Funtouch OS 15).
+     */
+    fun reattachAllSessions() {
+        synchronized(lock) {
+            val trackedSessionIds = sessionsById.keys.toList().ifEmpty {
+                listOf(GLOBAL_OUTPUT_MIX_SESSION)
+            }
+            for (effects in sessionsById.values) {
+                releaseSessionEffectsSafely(effects)
+            }
+            sessionsById.clear()
+
+            for (sessionId in trackedSessionIds) {
+                ensureSessionLocked(sessionId)?.let { applyStateToSessionBundle(it) }
+            }
+        }
+    }
+
+    /**
+     * Exposes the shared [DynamicsProcessing] instance for a session if needed by callers.
      */
     fun getOrCreateDynamicsProcessing(audioSessionId: Int = GLOBAL_OUTPUT_MIX_SESSION): DynamicsProcessing? {
         if (audioSessionId < 0) return null
         synchronized(lock) {
-            return ensureSessionLocked(audioSessionId)
+            return ensureSessionLocked(audioSessionId)?.dynamicsProcessing
         }
     }
 
-    private fun ensureSessionLocked(audioSessionId: Int): DynamicsProcessing? {
-        effectsBySession[audioSessionId]?.let { existing ->
-            return existing
+    private fun ensureSessionLocked(audioSessionId: Int): SessionEffects? {
+        sessionsById[audioSessionId]?.let { existing ->
+            if (existing.dynamicsProcessing != null || existing.virtualizer != null) {
+                return existing
+            }
+            sessionsById.remove(audioSessionId)
         }
+
+        val dp = createDynamicsProcessingSafely(audioSessionId)
+        val virt = createVirtualizerSafely(audioSessionId)
+        if (dp == null && virt == null) return null
+
+        val bundle = SessionEffects(dynamicsProcessing = dp, virtualizer = virt)
+        sessionsById[audioSessionId] = bundle
+        applyStateToSessionBundle(bundle)
+        return bundle
+    }
+
+    private fun applyStateToAllSessionsLocked() {
+        val brokenSessions = mutableListOf<Int>()
+        for ((sessionId, bundle) in sessionsById) {
+            val ok = applyStateToSessionBundle(bundle)
+            if (!ok) {
+                brokenSessions.add(sessionId)
+            }
+        }
+        brokenSessions.forEach { sessionId ->
+            sessionsById.remove(sessionId)?.let { releaseSessionEffectsSafely(it) }
+            if (sessionId == GLOBAL_OUTPUT_MIX_SESSION) {
+                ensureSessionLocked(GLOBAL_OUTPUT_MIX_SESSION)
+            }
+        }
+    }
+
+    private fun applyStateToSessionBundle(bundle: SessionEffects): Boolean {
+        val dpOk = bundle.dynamicsProcessing?.let { applyDynamicsProcessing(it, activeProfile, normalizedBalance) }
+            ?: true
+        bundle.virtualizer?.let { applyVirtualizer(it, activeProfile.virtualizerStrength) }
+        return dpOk
+    }
+
+    private fun createDynamicsProcessingSafely(audioSessionId: Int): DynamicsProcessing? {
         return try {
-            val config = buildSharedConfig()
-            val dp = DynamicsProcessing(0, audioSessionId, config)
-            effectsBySession[audioSessionId] = dp
-            applyBalanceToEffect(dp, normalizedBalance)
-            dp
+            val config = buildSharedConfig(activeProfile)
+            DynamicsProcessing(0, audioSessionId, config)
         } catch (_: RuntimeException) {
             null
         } catch (_: UnsupportedOperationException) {
@@ -99,61 +208,163 @@ class AuraAudioEngine private constructor() {
         }
     }
 
-    private fun applyBalanceToAllSessionsLocked() {
-        val brokenSessions = mutableListOf<Int>()
-        for ((sessionId, effect) in effectsBySession) {
-            val ok = applyBalanceToEffect(effect, normalizedBalance)
-            if (!ok) {
-                brokenSessions.add(sessionId)
-            }
-        }
-        brokenSessions.forEach { sessionId ->
-            effectsBySession.remove(sessionId)?.let { releaseEffectSafely(it) }
+    @Suppress("DEPRECATION")
+    private fun createVirtualizerSafely(audioSessionId: Int): Virtualizer? {
+        return try {
+            Virtualizer(0, audioSessionId)
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
         }
     }
 
-    private fun applyBalanceToEffect(dp: DynamicsProcessing, balance: Float): Boolean {
+    private fun buildSharedConfig(profile: AuraDspProfile): DynamicsProcessing.Config {
+        val preEq = buildPreEqStage(profile)
+        val mbc = buildMbcStage(profile)
+        val limiter = buildLimiterStage(profile.limiter)
+
+        return DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            STEREO_CHANNEL_COUNT,
+            true,
+            AuraDspTuning.EQ_BAND_COUNT,
+            true,
+            AuraDspTuning.MBC_BAND_COUNT,
+            false,
+            0,
+            true
+        )
+            .setPreEqAllChannelsTo(preEq)
+            .setMbcAllChannelsTo(mbc)
+            .setLimiterAllChannelsTo(limiter)
+            .build()
+    }
+
+    private fun applyDynamicsProcessing(
+        dp: DynamicsProcessing,
+        profile: AuraDspProfile,
+        balance: Float
+    ): Boolean {
         return try {
+            dp.enabled = true
+
+            // 1. Preserve Stage 2 Stereo Balance per-channel input gain (0 = Left, 1 = Right)
             if (abs(balance) < 0.001f) {
                 dp.setInputGainAllChannelsTo(0f)
-                dp.enabled = false
             } else {
                 val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(balance)
-                dp.enabled = true
                 dp.setInputGainbyChannel(CHANNEL_LEFT, leftDb)
                 dp.setInputGainbyChannel(CHANNEL_RIGHT, rightDb)
             }
+
+            // 2. Apply 10-band Pre-EQ tuned for Monster Aura Fit D02
+            dp.setPreEqAllChannelsTo(buildPreEqStage(profile))
+
+            // 3. Apply 3-band Multi-Band Compressor (Low / Mid / High)
+            dp.setMbcAllChannelsTo(buildMbcStage(profile))
+
+            // 4. Apply Output Limiter (-1.0 dB threshold, 10:1 ratio) to prevent 13mm driver clipping
+            dp.setLimiterAllChannelsTo(buildLimiterStage(profile.limiter))
             true
         } catch (_: RuntimeException) {
             false
         }
     }
 
-    private fun buildSharedConfig(): DynamicsProcessing.Config {
-        return DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-            STEREO_CHANNEL_COUNT,
-            true,
-            STAGE3_PRE_EQ_BAND_COUNT,
-            false,
-            0,
-            false,
-            0,
-            true
-        ).build()
+    @Suppress("DEPRECATION")
+    private fun applyVirtualizer(virtualizer: Virtualizer, strength: Int) {
+        try {
+            val clamped = strength.coerceIn(0, AuraDspTuning.MAX_VIRTUALIZER_STRENGTH)
+            if (clamped <= 0) {
+                virtualizer.enabled = false
+            } else {
+                virtualizer.enabled = true
+                if (virtualizer.strengthSupported) {
+                    virtualizer.setStrength(clamped.toShort())
+                }
+            }
+        } catch (_: RuntimeException) {
+            // Gracefully ignore OEM Virtualizer quirks on Android 15
+        } catch (_: UnsupportedOperationException) {
+            // Gracefully ignore if Virtualizer strength unsupported
+        }
     }
 
-    private fun releaseEffectSafely(dp: DynamicsProcessing) {
-        try {
-            dp.setInputGainAllChannelsTo(0f)
-            dp.enabled = false
-        } catch (_: Exception) {
-            // Ignore cleanup errors
+    private fun buildPreEqStage(profile: AuraDspProfile): DynamicsProcessing.Eq {
+        val eq = DynamicsProcessing.Eq(true, profile.preEqEnabled, AuraDspTuning.EQ_BAND_COUNT)
+        for (bandIdx in 0 until AuraDspTuning.EQ_BAND_COUNT) {
+            val cutoffHz = AuraDspTuning.EQ_CUTOFF_FREQUENCIES_HZ[bandIdx]
+            val gainDb = profile.preEqGainsDb.getOrElse(bandIdx) { 0f }
+                .coerceIn(AuraDspTuning.MIN_EQ_GAIN_DB, AuraDspTuning.MAX_EQ_GAIN_DB)
+            eq.setBand(bandIdx, DynamicsProcessing.EqBand(true, cutoffHz, gainDb))
         }
-        try {
-            dp.release()
-        } catch (_: Exception) {
-            // Ignore
+        return eq
+    }
+
+    private fun buildMbcStage(profile: AuraDspProfile): DynamicsProcessing.Mbc {
+        val mbc = DynamicsProcessing.Mbc(true, profile.mbcEnabled, AuraDspTuning.MBC_BAND_COUNT)
+        for (bandIdx in 0 until AuraDspTuning.MBC_BAND_COUNT) {
+            val spec = profile.mbcBands.getOrElse(bandIdx) { AuraDspTuning.DEFAULT_MBC_BANDS[bandIdx] }
+            mbc.setBand(
+                bandIdx,
+                DynamicsProcessing.MbcBand(
+                    spec.enabled && profile.mbcEnabled,
+                    spec.cutoffFrequencyHz,
+                    spec.attackTimeMs,
+                    spec.releaseTimeMs,
+                    spec.ratio,
+                    spec.thresholdDb,
+                    spec.kneeWidthDb,
+                    spec.noiseGateThresholdDb,
+                    spec.expanderRatio,
+                    spec.preGainDb,
+                    spec.postGainDb
+                )
+            )
+        }
+        return mbc
+    }
+
+    private fun buildLimiterStage(spec: LimiterSpec): DynamicsProcessing.Limiter {
+        return DynamicsProcessing.Limiter(
+            true,
+            spec.enabled,
+            spec.linkGroup,
+            spec.attackTimeMs,
+            spec.releaseTimeMs,
+            spec.ratio,
+            spec.thresholdDb,
+            spec.postGainDb
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun releaseSessionEffectsSafely(bundle: SessionEffects) {
+        bundle.dynamicsProcessing?.let { dp ->
+            try {
+                dp.setInputGainAllChannelsTo(0f)
+                dp.enabled = false
+            } catch (_: Exception) {
+                // Ignore cleanup errors
+            }
+            try {
+                dp.release()
+            } catch (_: Exception) {
+                // Ignore
+            }
+        }
+        bundle.virtualizer?.let { virt ->
+            try {
+                virt.enabled = false
+            } catch (_: Exception) {
+                // Ignore
+            }
+            try {
+                virt.release()
+            } catch (_: Exception) {
+                // Ignore
+            }
         }
     }
 
@@ -162,7 +373,6 @@ class AuraAudioEngine private constructor() {
         private const val STEREO_CHANNEL_COUNT = 2
         private const val CHANNEL_LEFT = 0
         private const val CHANNEL_RIGHT = 1
-        private const val STAGE3_PRE_EQ_BAND_COUNT = 5
 
         @Volatile
         private var instance: AuraAudioEngine? = null

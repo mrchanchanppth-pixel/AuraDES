@@ -1,0 +1,411 @@
+package com.aurades.app.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.audiofx.AudioEffect
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.aurades.app.MainActivity
+import com.aurades.app.R
+import com.aurades.app.audio.AuraAudioEngine
+import com.aurades.app.audio.SafeVolumeController
+import com.aurades.app.data.PreferencesRepository
+import com.aurades.app.data.SoundMode
+import com.aurades.app.data.UtilityHelpers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Lightweight Foreground Service keeping AuraPod Pro's real-time 10-band DynamicsProcessing
+ * and Virtualizer DSP alive across Spotify, YouTube, TikTok, and browsers on memory-constrained
+ * devices such as Vivo Y21d (Android 15 / Funtouch OS 15, 4 GB RAM).
+ *
+ * Monitors:
+ * - Third-party media sessions via ACTION_OPEN / ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION
+ * - Active playback changes via AudioManager.AudioPlaybackCallback (global session 0 fallback)
+ * - Bluetooth route changes via AudioDeviceCallback (safe release & re-attach)
+ */
+class AuraAudioService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var routeReattachJob: Job? = null
+    private var monitorsRegistered: Boolean = false
+    private var activeSoundMode: SoundMode = SoundMode.AI_ADAPTIVE
+
+    private val audioManager: AudioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    private val notificationManager: NotificationManager by lazy {
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    private val audioSessionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val sessionId = intent.getIntExtra(
+                AudioEffect.EXTRA_AUDIO_SESSION,
+                AudioEffect.ERROR_BAD_VALUE
+            )
+            if (sessionId <= 0) return
+
+            // App-owned tracks (FocusSoundService / SpeakerCleanerEngine) manage their own session policy
+            val packageName = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME)
+            if (packageName == applicationContext.packageName) return
+
+            when (action) {
+                AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    AuraAudioEngine.getInstance().attachAudioSession(sessionId)
+                }
+
+                AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
+                    AuraAudioEngine.getInstance().detachAudioSession(sessionId)
+                }
+            }
+        }
+    }
+
+    private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            if (!configs.isNullOrEmpty()) {
+                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            if (addedDevices.isNullOrEmpty()) return
+            if (addedDevices.any { isBluetoothOutputDevice(it) }) {
+                scheduleRouteReattach()
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            if (removedDevices.isNullOrEmpty()) return
+            if (removedDevices.any { isBluetoothOutputDevice(it) }) {
+                scheduleRouteReattach()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        ensureNotificationChannel()
+        registerAudioMonitors()
+        hydrateEnginesFromPrefs()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                intent.getStringExtra(EXTRA_SOUND_MODE_ID)?.let { modeId ->
+                    activeSoundMode = SoundMode.fromId(modeId)
+                }
+                promoteToForeground(buildNotification(activeSoundMode))
+                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+            }
+
+            ACTION_UPDATE_MODE -> {
+                intent.getStringExtra(EXTRA_SOUND_MODE_ID)?.let { modeId ->
+                    activeSoundMode = SoundMode.fromId(modeId)
+                }
+                updateNotification(activeSoundMode)
+            }
+
+            ACTION_STOP -> {
+                stopForegroundAndSelf()
+            }
+
+            else -> {
+                promoteToForeground(buildNotification(activeSoundMode))
+                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        routeReattachJob?.cancel()
+        unregisterAudioMonitors()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun hydrateEnginesFromPrefs() {
+        serviceScope.launch {
+            try {
+                val prefs = PreferencesRepository(applicationContext).loadInitialPreferences()
+                activeSoundMode = prefs.soundMode
+
+                val effectiveSubBass = when (prefs.soundMode) {
+                    SoundMode.NATURAL -> prefs.naturalSubBass
+                    SoundMode.SPATIAL_3D -> prefs.spatialSubBass
+                    SoundMode.AI_ADAPTIVE -> prefs.subBass
+                }
+                val effectiveSurround = when (prefs.soundMode) {
+                    SoundMode.NATURAL -> prefs.naturalSurroundWidth
+                    SoundMode.SPATIAL_3D -> prefs.spatialSurroundWidth
+                    SoundMode.AI_ADAPTIVE -> prefs.surroundWidth
+                }
+                val effectiveVocal = when (prefs.soundMode) {
+                    SoundMode.NATURAL -> prefs.naturalVocalClarity
+                    SoundMode.SPATIAL_3D -> prefs.spatialVocalClarity
+                    SoundMode.AI_ADAPTIVE -> prefs.vocalClarity
+                }
+
+                val engine = AuraAudioEngine.getInstance()
+                engine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
+                engine.applySoundTuning(
+                    soundMode = prefs.soundMode,
+                    subBassPercent = effectiveSubBass,
+                    surroundPercent = effectiveSurround,
+                    vocalPercent = effectiveVocal
+                )
+
+                SafeVolumeController.getInstance(applicationContext).updateConfig(
+                    enabled = prefs.safeVolumeEnabled,
+                    limitPercent = prefs.safeVolumeLimit,
+                    applyImmediately = false
+                )
+
+                updateNotification(activeSoundMode)
+            } catch (_: Exception) {
+                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+            }
+        }
+    }
+
+    private fun scheduleRouteReattach() {
+        routeReattachJob?.cancel()
+        routeReattachJob = serviceScope.launch {
+            delay(ROUTE_REATTACH_DEBOUNCE_MS)
+            AuraAudioEngine.getInstance().reattachAllSessions()
+            SafeVolumeController.getInstance(applicationContext).enforceIfNeeded(bypassRoutingCheck = false)
+        }
+    }
+
+    private fun registerAudioMonitors() {
+        if (monitorsRegistered) return
+
+        val filter = IntentFilter().apply {
+            addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                audioSessionReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        } catch (_: Exception) {
+            // Global session 0 fallback remains active
+        }
+
+        try {
+            audioManager.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+        } catch (_: Exception) {
+            // Ignore on restricted profiles
+        }
+
+        try {
+            audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        } catch (_: Exception) {
+            // Ignore if unavailable
+        }
+
+        monitorsRegistered = true
+    }
+
+    private fun unregisterAudioMonitors() {
+        if (!monitorsRegistered) return
+        try {
+            unregisterReceiver(audioSessionReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered
+        }
+        try {
+            audioManager.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+        } catch (_: Exception) {
+            // Ignore
+        }
+        try {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {
+            // Ignore
+        }
+        monitorsRegistered = false
+    }
+
+    private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
+            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                )
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Audio DSP Engine",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps AuraPod Pro 10-band EQ, 3D Spatial, and AI Adaptive DSP active in the background."
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        notificationManager.createNotificationChannel(channel)
+    }
+
+    private fun promoteToForeground(notification: Notification) {
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        } catch (_: Exception) {
+            // Gracefully handle foreground restriction edge cases
+        }
+    }
+
+    private fun updateNotification(mode: SoundMode) {
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(mode))
+        } catch (_: SecurityException) {
+            // Android 13+ notification permission denied; DSP still runs cleanly
+        }
+    }
+
+    private fun buildNotification(mode: SoundMode): Notification {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this,
+            REQ_OPEN_APP,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val modeLabel = when (mode) {
+            SoundMode.NATURAL -> "Natural Mode"
+            SoundMode.SPATIAL_3D -> "3D Spatial Mode"
+            SoundMode.AI_ADAPTIVE -> "AI Adaptive Mode"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_audio_dsp)
+            .setContentTitle("AuraPod Pro • Audio DSP Active")
+            .setContentText(modeLabel)
+            .setContentIntent(contentPendingIntent)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    private fun stopForegroundAndSelf() {
+        isRunning = false
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+            // Ignore
+        }
+        stopSelf()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "aurapod_audio_dsp"
+        private const val NOTIFICATION_ID = 4104
+        private const val REQ_OPEN_APP = 301
+        private const val ROUTE_REATTACH_DEBOUNCE_MS = 350L
+
+        const val ACTION_START = "com.aurades.app.action.AURA_AUDIO_DSP_START"
+        const val ACTION_UPDATE_MODE = "com.aurades.app.action.AURA_AUDIO_DSP_UPDATE_MODE"
+        const val ACTION_STOP = "com.aurades.app.action.AURA_AUDIO_DSP_STOP"
+        const val EXTRA_SOUND_MODE_ID = "extra_aura_sound_mode_id"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun start(context: Context, soundMode: SoundMode) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, AuraAudioService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_SOUND_MODE_ID, soundMode.id)
+            }
+            try {
+                ContextCompat.startForegroundService(appContext, intent)
+            } catch (_: Exception) {
+                // Fall back gracefully to in-process global session if OS restricts background start
+                AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+            }
+        }
+
+        fun updateMode(context: Context, soundMode: SoundMode) {
+            if (!isRunning) return
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, AuraAudioService::class.java).apply {
+                action = ACTION_UPDATE_MODE
+                putExtra(EXTRA_SOUND_MODE_ID, soundMode.id)
+            }
+            try {
+                appContext.startService(intent)
+            } catch (_: Exception) {
+                // Ignore if service was stopped by system
+            }
+        }
+
+        fun stop(context: Context) {
+            if (!isRunning) return
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, AuraAudioService::class.java).apply {
+                action = ACTION_STOP
+            }
+            try {
+                appContext.startService(intent)
+            } catch (_: Exception) {
+                appContext.stopService(Intent(appContext, AuraAudioService::class.java))
+            }
+        }
+    }
+}

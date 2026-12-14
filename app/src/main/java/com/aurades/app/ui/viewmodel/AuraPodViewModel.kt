@@ -26,6 +26,7 @@ import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
 import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.service.AuraAudioService
 import com.aurades.app.service.FocusSoundService
 import com.aurades.app.service.FocusSoundStateHolder
 import com.aurades.app.service.SleepTimerService
@@ -114,9 +115,21 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             val isAi = prefs.soundMode == SoundMode.AI_ADAPTIVE
             val initialGenre = AiGenreProfile.PHONK_VANNDA
 
-            val initialSubBass = if (isAi) initialGenre.subBass else prefs.subBass
-            val initialSurround = if (isAi) initialGenre.surroundWidth else prefs.surroundWidth
-            val initialVocal = if (isAi) initialGenre.vocalClarity else prefs.vocalClarity
+            val initialSubBass = when (prefs.soundMode) {
+                SoundMode.AI_ADAPTIVE -> initialGenre.subBass
+                SoundMode.NATURAL -> prefs.naturalSubBass
+                SoundMode.SPATIAL_3D -> prefs.spatialSubBass
+            }
+            val initialSurround = when (prefs.soundMode) {
+                SoundMode.AI_ADAPTIVE -> initialGenre.surroundWidth
+                SoundMode.NATURAL -> prefs.naturalSurroundWidth
+                SoundMode.SPATIAL_3D -> prefs.spatialSurroundWidth
+            }
+            val initialVocal = when (prefs.soundMode) {
+                SoundMode.AI_ADAPTIVE -> initialGenre.vocalClarity
+                SoundMode.NATURAL -> prefs.naturalVocalClarity
+                SoundMode.SPATIAL_3D -> prefs.spatialVocalClarity
+            }
 
             _uiState.update { current ->
                 current.copy(
@@ -135,12 +148,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     subBass = initialSubBass,
                     surroundWidth = initialSurround,
                     vocalClarity = initialVocal,
-                    naturalSubBass = if (prefs.soundMode == SoundMode.NATURAL) prefs.subBass else current.naturalSubBass,
-                    naturalSurroundWidth = if (prefs.soundMode == SoundMode.NATURAL) prefs.surroundWidth else current.naturalSurroundWidth,
-                    naturalVocalClarity = if (prefs.soundMode == SoundMode.NATURAL) prefs.vocalClarity else current.naturalVocalClarity,
-                    spatialSubBass = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.subBass else current.spatialSubBass,
-                    spatialSurroundWidth = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.surroundWidth else current.spatialSurroundWidth,
-                    spatialVocalClarity = if (prefs.soundMode == SoundMode.SPATIAL_3D) prefs.vocalClarity else current.spatialVocalClarity,
+                    naturalSubBass = prefs.naturalSubBass,
+                    naturalSurroundWidth = prefs.naturalSurroundWidth,
+                    naturalVocalClarity = prefs.naturalVocalClarity,
+                    spatialSubBass = prefs.spatialSubBass,
+                    spatialSurroundWidth = prefs.spatialSurroundWidth,
+                    spatialVocalClarity = prefs.spatialVocalClarity,
                     micBoostMode = prefs.micBoostMode,
                     micGain = prefs.micGain,
                     sidetoneEnabled = prefs.sidetoneEnabled,
@@ -172,6 +185,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyImmediately = false
             )
             auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
+            applyCurrentDspTuning()
+            if (prefs.backgroundService) {
+                AuraAudioService.start(getApplication<Application>().applicationContext, prefs.soundMode)
+            }
         }
     }
 
@@ -219,6 +236,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetOnboarding(onReset: () -> Unit) {
         cancelUtilityTimers()
+        AuraAudioService.stop(getApplication<Application>().applicationContext)
         _uiState.update {
             it.copy(
                 onboardingCompleted = false,
@@ -291,41 +309,59 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Screen 3 & Tuning Sub-Pages: Strictly Mutually Exclusive Sound Modes ---
+    // --- Screen 3 & Tuning Sub-Pages: Strictly Mutually Exclusive Sound Modes + Real DSP ---
 
     fun selectSoundMode(mode: SoundMode) {
         _uiState.update { SoundModeReducer.selectSoundMode(it, mode) }
+        applyCurrentDspTuning()
+        AuraAudioService.updateMode(getApplication<Application>().applicationContext, mode)
         persistSoundStateDebounced(immediate = true)
     }
 
     fun selectSubBassPreset(preset: SubBassPreset) {
         _uiState.update { SoundModeReducer.updateManualSubBass(it, preset.targetPercent) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = true)
     }
 
     fun setSubBass(value: Int) {
         _uiState.update { SoundModeReducer.updateManualSubBass(it, value) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = false)
     }
 
     fun selectSurroundPreset(preset: SurroundPreset) {
         _uiState.update { SoundModeReducer.updateManualSurround(it, preset.targetPercent) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = true)
     }
 
     fun setSurroundWidth(value: Int) {
         _uiState.update { SoundModeReducer.updateManualSurround(it, value) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = false)
     }
 
     fun selectVocalPreset(preset: VocalPreset) {
         _uiState.update { SoundModeReducer.updateManualVocal(it, preset.targetPercent) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = true)
     }
 
     fun setVocalClarity(value: Int) {
         _uiState.update { SoundModeReducer.updateManualVocal(it, value) }
+        applyCurrentDspTuning()
         persistSoundStateDebounced(immediate = false)
+    }
+
+    private fun applyCurrentDspTuning() {
+        val snap = _uiState.value
+        auraAudioEngine.applySoundTuning(
+            soundMode = snap.soundMode,
+            subBassPercent = snap.subBass,
+            surroundPercent = snap.surroundWidth,
+            vocalPercent = snap.vocalClarity
+        )
     }
 
     private fun persistSoundStateDebounced(immediate: Boolean) {
@@ -338,7 +374,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 lastManualSoundMode = snap.lastManualSoundMode,
                 subBass = snap.subBass,
                 surroundWidth = snap.surroundWidth,
-                vocalClarity = snap.vocalClarity
+                vocalClarity = snap.vocalClarity,
+                naturalSubBass = snap.naturalSubBass,
+                naturalSurroundWidth = snap.naturalSurroundWidth,
+                naturalVocalClarity = snap.naturalVocalClarity,
+                spatialSubBass = snap.spatialSubBass,
+                spatialSurroundWidth = snap.spatialSurroundWidth,
+                spatialVocalClarity = snap.spatialVocalClarity
             )
         }
     }
@@ -573,6 +615,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun setBackgroundService(enabled: Boolean) {
         _uiState.update { it.copy(backgroundService = enabled) }
+        val context = getApplication<Application>().applicationContext
+        if (enabled) {
+            AuraAudioService.start(context, _uiState.value.soundMode)
+        } else {
+            AuraAudioService.stop(context)
+        }
         viewModelScope.launch { repository.setBackgroundService(enabled) }
     }
 
@@ -836,7 +884,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppResumed() {
         safeVolumeController.enforceIfNeeded(bypassRoutingCheck = false)
-        val state = _uiState.value.updateDialogState
+        val snap = _uiState.value
+        if (snap.isLoaded) {
+            auraAudioEngine.ensureGlobalSessionActive()
+            if (snap.backgroundService && !AuraAudioService.isRunning) {
+                AuraAudioService.start(getApplication<Application>().applicationContext, snap.soundMode)
+            }
+        }
+        val state = snap.updateDialogState
         if (state is UpdateDialogState.PermissionRequired && !state.isPreview) {
             val context = getApplication<Application>().applicationContext
             if (UpdateManager.canInstallPackages(context)) {

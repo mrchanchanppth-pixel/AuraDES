@@ -36,6 +36,12 @@ class PreferencesRepository(private val context: Context) {
         val SUB_BASS = intPreferencesKey("sub_bass")
         val SURROUND_WIDTH = intPreferencesKey("surround_width")
         val VOCAL_CLARITY = intPreferencesKey("vocal_clarity")
+        val NATURAL_SUB_BASS = intPreferencesKey("natural_sub_bass")
+        val NATURAL_SURROUND_WIDTH = intPreferencesKey("natural_surround_width")
+        val NATURAL_VOCAL_CLARITY = intPreferencesKey("natural_vocal_clarity")
+        val SPATIAL_SUB_BASS = intPreferencesKey("spatial_sub_bass")
+        val SPATIAL_SURROUND_WIDTH = intPreferencesKey("spatial_surround_width")
+        val SPATIAL_VOCAL_CLARITY = intPreferencesKey("spatial_vocal_clarity")
         val MIC_BOOST_MODE = stringPreferencesKey("mic_boost_mode")
         val MIC_GAIN = intPreferencesKey("mic_gain")
         val SIDETONE_ENABLED = booleanPreferencesKey("sidetone_enabled")
@@ -68,6 +74,30 @@ class PreferencesRepository(private val context: Context) {
             }
             val micMode = MicBoostMode.fromId(prefs[Keys.MIC_BOOST_MODE])
 
+            val persistedSubBass = (prefs[Keys.SUB_BASS] ?: 85).coerceIn(0, 100)
+            val persistedSurround = (prefs[Keys.SURROUND_WIDTH] ?: 75).coerceIn(0, 100)
+            val persistedVocal = (prefs[Keys.VOCAL_CLARITY] ?: 62).coerceIn(0, 100)
+
+            val naturalSubBass = (prefs[Keys.NATURAL_SUB_BASS]
+                ?: if (mode == SoundMode.NATURAL) persistedSubBass else SubBassPreset.BALANCED.targetPercent
+                ).coerceIn(0, 100)
+            val naturalSurround = (prefs[Keys.NATURAL_SURROUND_WIDTH]
+                ?: if (mode == SoundMode.NATURAL) persistedSurround else SurroundPreset.NATURAL.targetPercent
+                ).coerceIn(0, 100)
+            val naturalVocal = (prefs[Keys.NATURAL_VOCAL_CLARITY]
+                ?: if (mode == SoundMode.NATURAL) persistedVocal else VocalPreset.NATURAL.targetPercent
+                ).coerceIn(0, 100)
+
+            val spatialSubBass = (prefs[Keys.SPATIAL_SUB_BASS]
+                ?: if (mode == SoundMode.SPATIAL_3D) persistedSubBass else SubBassPreset.PUNCHY.targetPercent
+                ).coerceIn(0, 100)
+            val spatialSurround = (prefs[Keys.SPATIAL_SURROUND_WIDTH]
+                ?: if (mode == SoundMode.SPATIAL_3D) persistedSurround else SurroundPreset.CINEMA_3D.targetPercent
+                ).coerceIn(0, 100)
+            val spatialVocal = (prefs[Keys.SPATIAL_VOCAL_CLARITY]
+                ?: if (mode == SoundMode.SPATIAL_3D) persistedVocal else VocalPreset.ENHANCED.targetPercent
+                ).coerceIn(0, 100)
+
             PersistedPrefs(
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
                 permNearbyDevices = prefs[Keys.PERM_NEARBY] ?: true,
@@ -79,9 +109,15 @@ class PreferencesRepository(private val context: Context) {
                     ?: PersistedPrefs.DEFAULT_DEVICE_NAME,
                 soundMode = mode,
                 lastManualSoundMode = safeLastManual,
-                subBass = (prefs[Keys.SUB_BASS] ?: 85).coerceIn(0, 100),
-                surroundWidth = (prefs[Keys.SURROUND_WIDTH] ?: 75).coerceIn(0, 100),
-                vocalClarity = (prefs[Keys.VOCAL_CLARITY] ?: 62).coerceIn(0, 100),
+                subBass = persistedSubBass,
+                surroundWidth = persistedSurround,
+                vocalClarity = persistedVocal,
+                naturalSubBass = naturalSubBass,
+                naturalSurroundWidth = naturalSurround,
+                naturalVocalClarity = naturalVocal,
+                spatialSubBass = spatialSubBass,
+                spatialSurroundWidth = spatialSurround,
+                spatialVocalClarity = spatialVocal,
                 micBoostMode = micMode,
                 micGain = (prefs[Keys.MIC_GAIN] ?: micMode.defaultGain).coerceIn(0, 100),
                 sidetoneEnabled = prefs[Keys.SIDETONE_ENABLED] ?: false,
@@ -132,7 +168,13 @@ class PreferencesRepository(private val context: Context) {
         lastManualSoundMode: SoundMode,
         subBass: Int,
         surroundWidth: Int,
-        vocalClarity: Int
+        vocalClarity: Int,
+        naturalSubBass: Int = SubBassPreset.BALANCED.targetPercent,
+        naturalSurroundWidth: Int = SurroundPreset.NATURAL.targetPercent,
+        naturalVocalClarity: Int = VocalPreset.NATURAL.targetPercent,
+        spatialSubBass: Int = SubBassPreset.PUNCHY.targetPercent,
+        spatialSurroundWidth: Int = SurroundPreset.CINEMA_3D.targetPercent,
+        spatialVocalClarity: Int = VocalPreset.ENHANCED.targetPercent
     ) {
         context.auraPodDataStore.edit { prefs ->
             prefs[Keys.SOUND_MODE] = soundMode.id
@@ -144,6 +186,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.SUB_BASS] = subBass.coerceIn(0, 100)
             prefs[Keys.SURROUND_WIDTH] = surroundWidth.coerceIn(0, 100)
             prefs[Keys.VOCAL_CLARITY] = vocalClarity.coerceIn(0, 100)
+            prefs[Keys.NATURAL_SUB_BASS] = naturalSubBass.coerceIn(0, 100)
+            prefs[Keys.NATURAL_SURROUND_WIDTH] = naturalSurroundWidth.coerceIn(0, 100)
+            prefs[Keys.NATURAL_VOCAL_CLARITY] = naturalVocalClarity.coerceIn(0, 100)
+            prefs[Keys.SPATIAL_SUB_BASS] = spatialSubBass.coerceIn(0, 100)
+            prefs[Keys.SPATIAL_SURROUND_WIDTH] = spatialSurroundWidth.coerceIn(0, 100)
+            prefs[Keys.SPATIAL_VOCAL_CLARITY] = spatialVocalClarity.coerceIn(0, 100)
         }
     }
 

@@ -1,0 +1,313 @@
+package com.aurades.app.audio
+
+import com.aurades.app.data.SoundMode
+import com.aurades.app.data.SubBassPreset
+import com.aurades.app.data.SurroundPreset
+import com.aurades.app.data.VocalPreset
+import kotlin.math.roundToInt
+
+/**
+ * Parameters for one Multi-Band Compressor (MBC) band inside Android's DynamicsProcessing.
+ */
+data class MbcBandSpec(
+    val enabled: Boolean,
+    val cutoffFrequencyHz: Float,
+    val attackTimeMs: Float,
+    val releaseTimeMs: Float,
+    val ratio: Float,
+    val thresholdDb: Float,
+    val kneeWidthDb: Float,
+    val noiseGateThresholdDb: Float = -90f,
+    val expanderRatio: Float = 1.0f,
+    val preGainDb: Float = 0f,
+    val postGainDb: Float = 0f
+)
+
+/**
+ * Parameters for the final Output Limiter stage inside Android's DynamicsProcessing.
+ */
+data class LimiterSpec(
+    val enabled: Boolean = true,
+    val linkGroup: Int = 0,
+    val attackTimeMs: Float = 1.0f,
+    val releaseTimeMs: Float = 60.0f,
+    val ratio: Float = 10.0f,
+    val thresholdDb: Float = -1.0f,
+    val postGainDb: Float = 0.0f
+)
+
+/**
+ * Complete resolved real-time DSP snapshot applied atomically to [AuraAudioEngine].
+ */
+data class AuraDspProfile(
+    val soundMode: SoundMode,
+    val preEqGainsDb: FloatArray,
+    val preEqEnabled: Boolean,
+    val mbcEnabled: Boolean,
+    val mbcBands: List<MbcBandSpec>,
+    val limiter: LimiterSpec,
+    val virtualizerStrength: Int
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AuraDspProfile) return false
+        return soundMode == other.soundMode &&
+            preEqGainsDb.contentEquals(other.preEqGainsDb) &&
+            preEqEnabled == other.preEqEnabled &&
+            mbcEnabled == other.mbcEnabled &&
+            mbcBands == other.mbcBands &&
+            limiter == other.limiter &&
+            virtualizerStrength == other.virtualizerStrength
+    }
+
+    override fun hashCode(): Int {
+        var result = soundMode.hashCode()
+        result = 31 * result + preEqGainsDb.contentHashCode()
+        result = 31 * result + preEqEnabled.hashCode()
+        result = 31 * result + mbcEnabled.hashCode()
+        result = 31 * result + mbcBands.hashCode()
+        result = 31 * result + limiter.hashCode()
+        result = 31 * result + virtualizerStrength
+        return result
+    }
+}
+
+/**
+ * Pure, deterministic DSP curve synthesizer tuned specifically for the Monster Aura Fit D02
+ * (13 mm dynamic driver, 32 Ohm, 20 Hz - 20 kHz) and Android 15 AIDL audio effect limits
+ * (strictly 10 Pre-EQ bands <= 16, 3 MBC bands, Output Limiter, and Virtualizer).
+ */
+object AuraDspTuning {
+
+    // Strictly 10 bands (<= 16; NEVER > 32 for Android 15 AIDL compatibility)
+    const val EQ_BAND_COUNT = 10
+    const val MBC_BAND_COUNT = 3
+    const val MAX_VIRTUALIZER_STRENGTH = 1000
+    const val AI_ADAPTIVE_VIRTUALIZER_STRENGTH = 650
+
+    const val BAND_32_HZ = 0
+    const val BAND_64_HZ = 1
+    const val BAND_125_HZ = 2
+    const val BAND_250_HZ = 3
+    const val BAND_500_HZ = 4
+    const val BAND_1000_HZ = 5
+    const val BAND_2000_HZ = 6
+    const val BAND_4000_HZ = 7
+    const val BAND_8000_HZ = 8
+    const val BAND_16000_HZ = 9
+
+    const val MIN_EQ_GAIN_DB = -12.0f
+    const val MAX_EQ_GAIN_DB = 12.0f
+
+    val EQ_CENTER_FREQUENCIES_HZ = floatArrayOf(
+        32f, 64f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
+    )
+
+    /**
+     * Upper-edge cutoff frequencies (strictly ascending) centered geometrically on
+     * 32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 Hz for Android DynamicsProcessing.EqBand.
+     */
+    val EQ_CUTOFF_FREQUENCIES_HZ = floatArrayOf(
+        45f, 90f, 180f, 355f, 710f, 1410f, 2820f, 5650f, 11300f, 20000f
+    )
+
+    /**
+     * 3-band Multi-Band Compressor (Low 20-180 Hz, Mid 180-2500 Hz, High 2500-20000 Hz)
+     * keeping 13 mm dynamic driver bass tight and punchy while preserving clear vocals.
+     */
+    val DEFAULT_MBC_BANDS: List<MbcBandSpec> = listOf(
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 180f,
+            attackTimeMs = 12f,
+            releaseTimeMs = 120f,
+            ratio = 2.2f,
+            thresholdDb = -18f,
+            kneeWidthDb = 6f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 2500f,
+            attackTimeMs = 8f,
+            releaseTimeMs = 90f,
+            ratio = 1.8f,
+            thresholdDb = -16f,
+            kneeWidthDb = 6f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 20000f,
+            attackTimeMs = 5f,
+            releaseTimeMs = 70f,
+            ratio = 1.8f,
+            thresholdDb = -15f,
+            kneeWidthDb = 6f
+        )
+    )
+
+    /**
+     * Transparent brick-wall output limiter protecting the 13 mm driver from clipping even at Max Thump.
+     */
+    val DEFAULT_LIMITER = LimiterSpec(
+        enabled = true,
+        linkGroup = 0,
+        attackTimeMs = 1.0f,
+        releaseTimeMs = 60.0f,
+        ratio = 10.0f,
+        thresholdDb = -1.0f,
+        postGainDb = 0.0f
+    )
+
+    /**
+     * Silent Audiophile / AirPods-style 10-band curve for AI Adaptive mode.
+     * Indices: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
+     */
+    val AI_ADAPTIVE_EQ_GAINS_DB = floatArrayOf(
+        5.5f, 6.5f, 0.0f, -2.5f, 0.0f, 0.0f, 2.5f, 3.5f, 2.5f, 2.0f
+    )
+
+    private data class CurveAnchor(val percent: Int, val gains: FloatArray)
+
+    // Sub-Bass anchors affecting [32 Hz, 64 Hz, 125 Hz, 250 Hz]
+    private val SUB_BASS_ANCHORS = listOf(
+        CurveAnchor(SubBassPreset.OFF.targetPercent, floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f)),
+        CurveAnchor(SubBassPreset.BALANCED.targetPercent, floatArrayOf(2.5f, 3.0f, 0.0f, -1.0f)),
+        CurveAnchor(SubBassPreset.PUNCHY.targetPercent, floatArrayOf(3.5f, 5.0f, 2.0f, -1.5f)),
+        CurveAnchor(SubBassPreset.DEEP_BASS.targetPercent, floatArrayOf(6.5f, 7.5f, 1.5f, -2.5f)),
+        CurveAnchor(SubBassPreset.MAX_THUMP.targetPercent, floatArrayOf(9.0f, 10.0f, 2.5f, -3.0f))
+    )
+
+    // Vocal Clarity anchors affecting [250 Hz, 500 Hz, 2 kHz, 4 kHz, 8 kHz, 16 kHz]
+    private val VOCAL_ANCHORS = listOf(
+        CurveAnchor(0, floatArrayOf(0.0f, 1.4f, 0.0f, -2.1f, -2.8f, 0.0f)),
+        CurveAnchor(VocalPreset.WARM.targetPercent, floatArrayOf(0.0f, 1.0f, 0.0f, -1.5f, -2.0f, 0.0f)),
+        CurveAnchor(VocalPreset.NATURAL.targetPercent, floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)),
+        CurveAnchor(VocalPreset.ENHANCED.targetPercent, floatArrayOf(-1.5f, 0.0f, 2.5f, 3.0f, 1.5f, 0.0f)),
+        CurveAnchor(VocalPreset.STUDIO_CRISP.targetPercent, floatArrayOf(-2.0f, 0.0f, 3.5f, 4.0f, 3.5f, 3.0f)),
+        CurveAnchor(100, floatArrayOf(-2.2f, 0.0f, 3.9f, 4.4f, 3.9f, 3.3f))
+    )
+
+    // 3D Surround Width anchors mapping 0..100% -> Virtualizer strength 0..1000
+    private val SURROUND_ANCHORS = listOf(
+        0 to 0,
+        SurroundPreset.STUDIO.targetPercent to 200,
+        SurroundPreset.NATURAL.targetPercent to 400,
+        SurroundPreset.WIDE.targetPercent to 680,
+        SurroundPreset.CINEMA_3D.targetPercent to 880,
+        100 to MAX_VIRTUALIZER_STRENGTH
+    )
+
+    /**
+     * Resolves the full real-time DSP profile for the active [soundMode] and slider intensities.
+     */
+    fun resolveProfile(
+        soundMode: SoundMode,
+        subBassPercent: Int,
+        surroundPercent: Int,
+        vocalPercent: Int
+    ): AuraDspProfile {
+        if (soundMode == SoundMode.AI_ADAPTIVE) {
+            return AuraDspProfile(
+                soundMode = SoundMode.AI_ADAPTIVE,
+                preEqGainsDb = AI_ADAPTIVE_EQ_GAINS_DB.copyOf(),
+                preEqEnabled = true,
+                mbcEnabled = true,
+                mbcBands = DEFAULT_MBC_BANDS,
+                limiter = DEFAULT_LIMITER,
+                virtualizerStrength = AI_ADAPTIVE_VIRTUALIZER_STRENGTH
+            )
+        }
+
+        val eqGains = calculateManualEqGainsDb(
+            subBassPercent = subBassPercent,
+            surroundPercent = surroundPercent,
+            vocalPercent = vocalPercent
+        )
+        val virtualizerStrength = calculateVirtualizerStrength(surroundPercent)
+
+        return AuraDspProfile(
+            soundMode = soundMode,
+            preEqGainsDb = eqGains,
+            preEqEnabled = true,
+            mbcEnabled = true,
+            mbcBands = DEFAULT_MBC_BANDS,
+            limiter = DEFAULT_LIMITER,
+            virtualizerStrength = virtualizerStrength
+        )
+    }
+
+    /**
+     * Computes the 10-band EQ curve (in dB) combining Sub-Bass, Vocal Clarity, and Cinema 3D
+     * vocal-presence protection so dialogue and vocals never sound hollow at wide surround settings.
+     */
+    fun calculateManualEqGainsDb(
+        subBassPercent: Int,
+        surroundPercent: Int,
+        vocalPercent: Int
+    ): FloatArray {
+        val subBass = interpolateCurve(SUB_BASS_ANCHORS, subBassPercent.coerceIn(0, 100))
+        val vocal = interpolateCurve(VOCAL_ANCHORS, vocalPercent.coerceIn(0, 100))
+
+        val gains = FloatArray(EQ_BAND_COUNT)
+        gains[BAND_32_HZ] = subBass[0]
+        gains[BAND_64_HZ] = subBass[1]
+        gains[BAND_125_HZ] = subBass[2]
+        // Combine shared 250 Hz mud-cut cleanly without over-hollowing lower mids
+        gains[BAND_250_HZ] = (subBass[3] + vocal[0]).coerceIn(-4.0f, 6.0f)
+        gains[BAND_500_HZ] = vocal[1]
+        gains[BAND_1000_HZ] = 0.0f
+        gains[BAND_2000_HZ] = vocal[2]
+        gains[BAND_4000_HZ] = vocal[3]
+        gains[BAND_8000_HZ] = vocal[4]
+        gains[BAND_16000_HZ] = vocal[5]
+
+        // Cinema 3D vocal presence safeguard: preserve 2 kHz - 4 kHz clarity at wide virtualizer levels
+        if (SurroundPreset.fromPercent(surroundPercent.coerceIn(0, 100)) == SurroundPreset.CINEMA_3D) {
+            gains[BAND_2000_HZ] = maxOf(gains[BAND_2000_HZ], 1.0f)
+            gains[BAND_4000_HZ] = maxOf(gains[BAND_4000_HZ], 1.5f)
+        }
+
+        for (i in gains.indices) {
+            gains[i] = gains[i].coerceIn(MIN_EQ_GAIN_DB, MAX_EQ_GAIN_DB)
+        }
+        return gains
+    }
+
+    /**
+     * Computes Virtualizer strength (0..1000) smoothly interpolated across Studio / Natural / Wide / Cinema 3D.
+     */
+    fun calculateVirtualizerStrength(surroundPercent: Int): Int {
+        val clamped = surroundPercent.coerceIn(0, 100)
+        for (i in 0 until SURROUND_ANCHORS.lastIndex) {
+            val (p0, s0) = SURROUND_ANCHORS[i]
+            val (p1, s1) = SURROUND_ANCHORS[i + 1]
+            if (clamped in p0..p1) {
+                if (p1 == p0) return s0.coerceIn(0, MAX_VIRTUALIZER_STRENGTH)
+                val t = (clamped - p0).toFloat() / (p1 - p0).toFloat()
+                return (s0 + (s1 - s0) * t).roundToInt().coerceIn(0, MAX_VIRTUALIZER_STRENGTH)
+            }
+        }
+        return MAX_VIRTUALIZER_STRENGTH
+    }
+
+    private fun interpolateCurve(anchors: List<CurveAnchor>, percent: Int): FloatArray {
+        val clamped = percent.coerceIn(0, 100)
+        val first = anchors.first()
+        if (clamped <= first.percent) return first.gains.copyOf()
+        val last = anchors.last()
+        if (clamped >= last.percent) return last.gains.copyOf()
+
+        for (i in 0 until anchors.lastIndex) {
+            val a = anchors[i]
+            val b = anchors[i + 1]
+            if (clamped in a.percent..b.percent) {
+                if (b.percent == a.percent) return a.gains.copyOf()
+                val t = (clamped - a.percent).toFloat() / (b.percent - a.percent).toFloat()
+                return FloatArray(a.gains.size) { idx ->
+                    a.gains[idx] + (b.gains[idx] - a.gains[idx]) * t
+                }
+            }
+        }
+        return last.gains.copyOf()
+    }
+}
