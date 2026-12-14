@@ -23,12 +23,16 @@ import androidx.navigation.navArgument
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
 import com.aurades.app.ui.screens.AppSettingsScreen
+import com.aurades.app.ui.screens.BalanceAndCleanerScreen
 import com.aurades.app.ui.screens.ConnectedScreen
+import com.aurades.app.ui.screens.FocusSoundsScreen
 import com.aurades.app.ui.screens.ForceUpdateDialog
 import com.aurades.app.ui.screens.LanguageScreen
 import com.aurades.app.ui.screens.MicrophoneBoostScreen
 import com.aurades.app.ui.screens.OnboardingScreen
+import com.aurades.app.ui.screens.SafeVolumeScreen
 import com.aurades.app.ui.screens.ScanningScreen
+import com.aurades.app.ui.screens.SleepTimerScreen
 import com.aurades.app.ui.screens.SubBassScreen
 import com.aurades.app.ui.screens.SurroundWidthScreen
 import com.aurades.app.ui.screens.VocalClarityScreen
@@ -48,6 +52,10 @@ object AuraRoutes {
     const val TUNING_SURROUND = "tuning_surround"
     const val TUNING_VOCAL = "tuning_vocal"
     const val TUNING_MIC_BOOST = "tuning_mic_boost"
+    const val UTILITY_SAFE_VOLUME = "utility_safe_volume"
+    const val UTILITY_SLEEP_TIMER = "utility_sleep_timer"
+    const val UTILITY_FOCUS_SOUNDS = "utility_focus_sounds"
+    const val UTILITY_BALANCE_CLEANER = "utility_balance_cleaner"
 }
 
 @Composable
@@ -70,7 +78,6 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         AuraRoutes.ONBOARDING
                     }
 
-                    // Authentic Apple iOS push/pop spring transition physics
                     val iosPushSpec = spring<IntOffset>(
                         dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = 380f
@@ -145,7 +152,6 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     }
                                 },
                                 onSelectSoundMode = viewModel::selectSoundMode,
-                                onCycleAiGenre = viewModel::cycleActiveAiGenre,
                                 onOpenSubBass = {
                                     navController.navigate(AuraRoutes.TUNING_SUB_BASS) {
                                         launchSingleTop = true
@@ -166,6 +172,26 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                         launchSingleTop = true
                                     }
                                 },
+                                onOpenSafeVolume = {
+                                    navController.navigate(AuraRoutes.UTILITY_SAFE_VOLUME) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenSleepTimer = {
+                                    navController.navigate(AuraRoutes.UTILITY_SLEEP_TIMER) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenFocusSounds = {
+                                    navController.navigate(AuraRoutes.UTILITY_FOCUS_SOUNDS) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenBalanceCleaner = {
+                                    navController.navigate(AuraRoutes.UTILITY_BALANCE_CLEANER) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onRenameDevice = viewModel::renameDevice,
                                 onToggleAutoConnect = viewModel::setAutoConnect,
                                 onForgetDevice = {
@@ -179,7 +205,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             )
                         }
 
-                        // Dedicated Full-Screen Tuning Sub-Pages (Zero Bottom Sheets)
+                        // Sound & Mic Tuning Full-Screen Sub-Pages
                         composable(AuraRoutes.TUNING_SUB_BASS) {
                             SubBassScreen(
                                 uiState = uiState,
@@ -214,6 +240,46 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onSelectMicMode = viewModel::setMicBoostMode,
                                 onToggleSidetone = viewModel::setSidetoneEnabled,
                                 onMicGainChange = viewModel::setMicGain
+                            )
+                        }
+
+                        // Utilities & Care Full-Screen Sub-Pages
+                        composable(AuraRoutes.UTILITY_SAFE_VOLUME) {
+                            SafeVolumeScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() },
+                                onToggleEnabled = viewModel::setSafeVolumeEnabled,
+                                onLimitChange = viewModel::setSafeVolumeLimit
+                            )
+                        }
+
+                        composable(AuraRoutes.UTILITY_SLEEP_TIMER) {
+                            SleepTimerScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() },
+                                onSelectPreset = viewModel::selectSleepTimer,
+                                onTogglePause = viewModel::toggleSleepTimerPause,
+                                onCancelTimer = viewModel::cancelSleepTimer
+                            )
+                        }
+
+                        composable(AuraRoutes.UTILITY_FOCUS_SOUNDS) {
+                            FocusSoundsScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() },
+                                onSelectSound = viewModel::selectFocusSound,
+                                onTogglePlayPause = viewModel::toggleFocusSoundPreview,
+                                onVolumeChange = viewModel::setFocusSoundVolume
+                            )
+                        }
+
+                        composable(AuraRoutes.UTILITY_BALANCE_CLEANER) {
+                            BalanceAndCleanerScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() },
+                                onBalanceChange = viewModel::setAudioBalance,
+                                onResetBalance = viewModel::resetAudioBalance,
+                                onToggleSpeakerCleaner = viewModel::toggleSpeakerCleaner
                             )
                         }
 
@@ -267,7 +333,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     }
                 }
 
-                // GitHub OTA Force Update Overlay
+                // Hardened GitHub Releases OTA Update Modal Overlay
                 ForceUpdateDialog(
                     state = uiState.updateDialogState,
                     onUpdateNow = viewModel::startUpdateDownload,

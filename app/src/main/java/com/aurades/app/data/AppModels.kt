@@ -146,6 +146,50 @@ enum class MicBoostMode(val id: String, val defaultGain: Int) {
     }
 }
 
+enum class SleepTimerPreset(val id: String, val minutes: Int) {
+    OFF("off", 0),
+    MIN_15("15m", 15),
+    MIN_30("30m", 30),
+    MIN_45("45m", 45),
+    HOUR_1("60m", 60);
+
+    val totalSeconds: Int get() = minutes * 60
+}
+
+enum class FocusSoundOption(val id: String) {
+    OFF("off"),
+    RAIN("rain"),
+    OCEAN_WAVES("ocean_waves"),
+    SOFT_FIREPLACE("soft_fireplace"),
+    WHITE_NOISE("white_noise");
+
+    companion object {
+        fun fromId(id: String?): FocusSoundOption =
+            entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
+object UtilityHelpers {
+    const val SAFE_VOLUME_MIN = 70
+    const val SAFE_VOLUME_MAX = 100
+    const val SPEAKER_CLEAN_DURATION_SEC = 15
+
+    fun clampSafeVolume(percent: Int): Int =
+        percent.coerceIn(SAFE_VOLUME_MIN, SAFE_VOLUME_MAX)
+
+    fun snapAudioBalance(raw: Int): Int {
+        val clamped = raw.coerceIn(-50, 50)
+        return if (clamped in -2..2) 0 else clamped
+    }
+
+    fun formatCountdown(totalSeconds: Int): String {
+        val safe = totalSeconds.coerceAtLeast(0)
+        val mins = safe / 60
+        val secs = safe % 60
+        return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+    }
+}
+
 data class UpdateInfo(
     val tagName: String,
     val latestVersionName: String,
@@ -220,7 +264,12 @@ data class PersistedPrefs(
     val sidetoneEnabled: Boolean = false,
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
-    val backgroundService: Boolean = true
+    val backgroundService: Boolean = true,
+    val safeVolumeEnabled: Boolean = true,
+    val safeVolumeLimit: Int = 85,
+    val focusSound: FocusSoundOption = FocusSoundOption.OFF,
+    val focusSoundVolume: Int = 65,
+    val audioBalance: Int = 0
 ) {
     companion object {
         const val DEFAULT_DEVICE_NAME = "Aura fit D02"
@@ -260,6 +309,20 @@ data class AuraPodUiState(
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
+    // Utilities & Care state
+    val safeVolumeEnabled: Boolean = true,
+    val safeVolumeLimit: Int = 85,
+    val sleepTimerPreset: SleepTimerPreset = SleepTimerPreset.OFF,
+    val sleepTimerRemainingSeconds: Int = 0,
+    val sleepTimerPaused: Boolean = false,
+    val focusSound: FocusSoundOption = FocusSoundOption.OFF,
+    val focusSoundPlaying: Boolean = false,
+    val focusSoundVolume: Int = 65,
+    val audioBalance: Int = 0,
+    val isSpeakerCleaning: Boolean = false,
+    val speakerCleanSecondsLeft: Int = 0,
+    val speakerCleanCompleted: Boolean = false,
+    // OTA Update state
     val updateDialogState: UpdateDialogState = UpdateDialogState.Hidden,
     val manualCheckStatus: ManualCheckStatus = ManualCheckStatus.IDLE,
     val manualCheckProgress: Float = 0f
@@ -275,6 +338,9 @@ data class AuraPodUiState(
 
     val activeVocalPreset: VocalPreset
         get() = VocalPreset.fromPercent(vocalClarity)
+
+    val isSleepTimerActive: Boolean
+        get() = sleepTimerPreset != SleepTimerPreset.OFF && sleepTimerRemainingSeconds > 0
 }
 
 /**
@@ -288,7 +354,6 @@ object SoundModeReducer {
             return state.copy(aiAutoTune = targetMode == SoundMode.AI_ADAPTIVE)
         }
 
-        // Preserve any custom manual adjustments from the outgoing manual mode
         val preserved = when (state.soundMode) {
             SoundMode.NATURAL -> state.copy(
                 naturalSubBass = state.subBass,

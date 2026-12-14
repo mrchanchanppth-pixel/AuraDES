@@ -8,9 +8,11 @@ import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
+import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.PreferencesRepository
+import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SoundModeReducer
 import com.aurades.app.data.SubBassPreset
@@ -19,6 +21,7 @@ import com.aurades.app.data.UpdateCheckResult
 import com.aurades.app.data.UpdateDialogState
 import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
+import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,6 +45,9 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var statusClearJob: Job? = null
     private var tuningPersistJob: Job? = null
     private var micPersistJob: Job? = null
+    private var utilityPersistJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var speakerCleanJob: Job? = null
     private var manualCheckProgressJob: Job? = null
 
     init {
@@ -49,10 +55,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         checkForUpdates(isManual = false)
     }
 
-    /**
-     * Hydrates in-memory StateFlow once from DataStore so interactive edits never race with
-     * asynchronous disk emissions (zero flickering, 100% offline-first responsiveness).
-     */
     private fun hydrateInitialState() {
         viewModelScope.launch {
             val prefs = repository.loadInitialPreferences()
@@ -91,7 +93,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     sidetoneEnabled = prefs.sidetoneEnabled,
                     autoConnect = prefs.autoConnect,
                     forceAacHd = prefs.forceAacHd,
-                    backgroundService = prefs.backgroundService
+                    backgroundService = prefs.backgroundService,
+                    safeVolumeEnabled = prefs.safeVolumeEnabled,
+                    safeVolumeLimit = prefs.safeVolumeLimit,
+                    focusSound = prefs.focusSound,
+                    focusSoundPlaying = prefs.focusSound != FocusSoundOption.OFF,
+                    focusSoundVolume = prefs.focusSoundVolume,
+                    audioBalance = prefs.audioBalance
                 )
             }
         }
@@ -140,6 +148,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetOnboarding(onReset: () -> Unit) {
+        cancelUtilityTimers()
         _uiState.update {
             it.copy(
                 onboardingCompleted = false,
@@ -183,6 +192,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun forgetDevice(onForgotten: () -> Unit) {
+        cancelUtilityTimers()
         _uiState.update {
             it.copy(
                 isConnected = false,
@@ -192,18 +202,25 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         onForgotten()
     }
 
+    private fun cancelUtilityTimers() {
+        sleepTimerJob?.cancel()
+        speakerCleanJob?.cancel()
+        _uiState.update {
+            it.copy(
+                sleepTimerPreset = SleepTimerPreset.OFF,
+                sleepTimerRemainingSeconds = 0,
+                sleepTimerPaused = false,
+                isSpeakerCleaning = false,
+                speakerCleanSecondsLeft = 0,
+                speakerCleanCompleted = false
+            )
+        }
+    }
+
     // --- Screen 3 & Tuning Sub-Pages: Strictly Mutually Exclusive Sound Modes ---
 
     fun selectSoundMode(mode: SoundMode) {
         _uiState.update { SoundModeReducer.selectSoundMode(it, mode) }
-        persistSoundStateDebounced(immediate = true)
-    }
-
-    fun cycleActiveAiGenre() {
-        val current = _uiState.value
-        if (current.soundMode != SoundMode.AI_ADAPTIVE) return
-        val nextGenre = current.activeAiGenre.next()
-        _uiState.update { SoundModeReducer.applyAiGenre(it, nextGenre) }
         persistSoundStateDebounced(immediate = true)
     }
 
@@ -286,6 +303,170 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // --- Utilities & Care (Pure Offline GUI State) ---
+
+    fun setSafeVolumeEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(safeVolumeEnabled = enabled) }
+        val limit = _uiState.value.safeVolumeLimit
+        viewModelScope.launch { repository.saveSafeVolume(enabled, limit) }
+    }
+
+    fun setSafeVolumeLimit(limit: Int) {
+        val clamped = UtilityHelpers.clampSafeVolume(limit)
+        _uiState.update { it.copy(safeVolumeLimit = clamped) }
+        utilityPersistJob?.cancel()
+        utilityPersistJob = viewModelScope.launch {
+            delay(150L)
+            val snap = _uiState.value
+            repository.saveSafeVolume(snap.safeVolumeEnabled, snap.safeVolumeLimit)
+        }
+    }
+
+    fun selectSleepTimer(preset: SleepTimerPreset) {
+        sleepTimerJob?.cancel()
+        if (preset == SleepTimerPreset.OFF) {
+            _uiState.update {
+                it.copy(
+                    sleepTimerPreset = SleepTimerPreset.OFF,
+                    sleepTimerRemainingSeconds = 0,
+                    sleepTimerPaused = false
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                sleepTimerPreset = preset,
+                sleepTimerRemainingSeconds = preset.totalSeconds,
+                sleepTimerPaused = false
+            )
+        }
+        startSleepTimerTicker()
+    }
+
+    fun toggleSleepTimerPause() {
+        val current = _uiState.value
+        if (!current.isSleepTimerActive) return
+        val nextPaused = !current.sleepTimerPaused
+        _uiState.update { it.copy(sleepTimerPaused = nextPaused) }
+        if (nextPaused) {
+            sleepTimerJob?.cancel()
+        } else {
+            startSleepTimerTicker()
+        }
+    }
+
+    fun cancelSleepTimer() {
+        selectSleepTimer(SleepTimerPreset.OFF)
+    }
+
+    private fun startSleepTimerTicker() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                val current = _uiState.value
+                if (current.sleepTimerPaused || current.sleepTimerPreset == SleepTimerPreset.OFF) break
+                val next = (current.sleepTimerRemainingSeconds - 1).coerceAtLeast(0)
+                if (next == 0) {
+                    _uiState.update {
+                        it.copy(
+                            sleepTimerPreset = SleepTimerPreset.OFF,
+                            sleepTimerRemainingSeconds = 0,
+                            sleepTimerPaused = false
+                        )
+                    }
+                    break
+                } else {
+                    _uiState.update { it.copy(sleepTimerRemainingSeconds = next) }
+                }
+            }
+        }
+    }
+
+    fun selectFocusSound(option: FocusSoundOption) {
+        _uiState.update {
+            it.copy(
+                focusSound = option,
+                focusSoundPlaying = option != FocusSoundOption.OFF
+            )
+        }
+        val vol = _uiState.value.focusSoundVolume
+        viewModelScope.launch { repository.saveFocusSound(option, vol) }
+    }
+
+    fun toggleFocusSoundPreview() {
+        val current = _uiState.value
+        if (current.focusSound == FocusSoundOption.OFF) return
+        _uiState.update { it.copy(focusSoundPlaying = !it.focusSoundPlaying) }
+    }
+
+    fun setFocusSoundVolume(volume: Int) {
+        val clamped = volume.coerceIn(0, 100)
+        _uiState.update { it.copy(focusSoundVolume = clamped) }
+        utilityPersistJob?.cancel()
+        utilityPersistJob = viewModelScope.launch {
+            delay(150L)
+            val snap = _uiState.value
+            repository.saveFocusSound(snap.focusSound, snap.focusSoundVolume)
+        }
+    }
+
+    fun setAudioBalance(rawBalance: Int) {
+        val snapped = UtilityHelpers.snapAudioBalance(rawBalance)
+        _uiState.update { it.copy(audioBalance = snapped) }
+        utilityPersistJob?.cancel()
+        utilityPersistJob = viewModelScope.launch {
+            delay(150L)
+            repository.saveAudioBalance(_uiState.value.audioBalance)
+        }
+    }
+
+    fun resetAudioBalance() {
+        _uiState.update { it.copy(audioBalance = 0) }
+        viewModelScope.launch { repository.saveAudioBalance(0) }
+    }
+
+    fun toggleSpeakerCleaner() {
+        if (_uiState.value.isSpeakerCleaning) {
+            speakerCleanJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isSpeakerCleaning = false,
+                    speakerCleanSecondsLeft = 0,
+                    speakerCleanCompleted = false
+                )
+            }
+            return
+        }
+
+        speakerCleanJob?.cancel()
+        speakerCleanJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSpeakerCleaning = true,
+                    speakerCleanSecondsLeft = UtilityHelpers.SPEAKER_CLEAN_DURATION_SEC,
+                    speakerCleanCompleted = false
+                )
+            }
+            for (remaining in (UtilityHelpers.SPEAKER_CLEAN_DURATION_SEC - 1) downTo 0) {
+                delay(1000L)
+                if (remaining == 0) {
+                    _uiState.update {
+                        it.copy(
+                            isSpeakerCleaning = false,
+                            speakerCleanSecondsLeft = 0,
+                            speakerCleanCompleted = true
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(speakerCleanSecondsLeft = remaining) }
+                }
+            }
+        }
+    }
+
     fun renameDevice(newName: String) {
         val sanitized = newName.trim().ifEmpty { "Aura fit D02" }
         _uiState.update { it.copy(deviceName = sanitized) }
@@ -319,7 +500,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setBackgroundService(enabled) }
     }
 
-    // --- GitHub OTA Force Update & Inline Check ---
+    // --- Hardened GitHub Releases API Update Checker ---
 
     fun checkForUpdates(isManual: Boolean) {
         if (isManual && _uiState.value.manualCheckStatus == ManualCheckStatus.CHECKING) return

@@ -40,6 +40,11 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
         val FORCE_AAC_HD = booleanPreferencesKey("force_aac_hd")
         val BACKGROUND_SERVICE = booleanPreferencesKey("background_service")
+        val SAFE_VOLUME_ENABLED = booleanPreferencesKey("safe_volume_enabled")
+        val SAFE_VOLUME_LIMIT = intPreferencesKey("safe_volume_limit")
+        val FOCUS_SOUND = stringPreferencesKey("focus_sound")
+        val FOCUS_SOUND_VOLUME = intPreferencesKey("focus_sound_volume")
+        val AUDIO_BALANCE = intPreferencesKey("audio_balance")
     }
 
     val preferencesFlow: Flow<PersistedPrefs> = context.auraPodDataStore.data
@@ -79,7 +84,12 @@ class PreferencesRepository(private val context: Context) {
                 sidetoneEnabled = prefs[Keys.SIDETONE_ENABLED] ?: false,
                 autoConnect = prefs[Keys.AUTO_CONNECT] ?: true,
                 forceAacHd = prefs[Keys.FORCE_AAC_HD] ?: true,
-                backgroundService = prefs[Keys.BACKGROUND_SERVICE] ?: true
+                backgroundService = prefs[Keys.BACKGROUND_SERVICE] ?: true,
+                safeVolumeEnabled = prefs[Keys.SAFE_VOLUME_ENABLED] ?: true,
+                safeVolumeLimit = UtilityHelpers.clampSafeVolume(prefs[Keys.SAFE_VOLUME_LIMIT] ?: 85),
+                focusSound = FocusSoundOption.fromId(prefs[Keys.FOCUS_SOUND]),
+                focusSoundVolume = (prefs[Keys.FOCUS_SOUND_VOLUME] ?: 65).coerceIn(0, 100),
+                audioBalance = UtilityHelpers.snapAudioBalance(prefs[Keys.AUDIO_BALANCE] ?: 0)
             )
         }
 
@@ -110,9 +120,6 @@ class PreferencesRepository(private val context: Context) {
         context.auraPodDataStore.edit { it[Keys.DEVICE_NAME] = sanitized }
     }
 
-    /**
-     * Single atomic transaction preventing intermediate DataStore emissions.
-     */
     suspend fun saveSoundState(
         soundMode: SoundMode,
         lastManualSoundMode: SoundMode,
@@ -138,6 +145,26 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.MIC_BOOST_MODE] = mode.id
             prefs[Keys.MIC_GAIN] = gain.coerceIn(0, 100)
             prefs[Keys.SIDETONE_ENABLED] = sidetone
+        }
+    }
+
+    suspend fun saveSafeVolume(enabled: Boolean, limit: Int) {
+        context.auraPodDataStore.edit { prefs ->
+            prefs[Keys.SAFE_VOLUME_ENABLED] = enabled
+            prefs[Keys.SAFE_VOLUME_LIMIT] = UtilityHelpers.clampSafeVolume(limit)
+        }
+    }
+
+    suspend fun saveFocusSound(sound: FocusSoundOption, volume: Int) {
+        context.auraPodDataStore.edit { prefs ->
+            prefs[Keys.FOCUS_SOUND] = sound.id
+            prefs[Keys.FOCUS_SOUND_VOLUME] = volume.coerceIn(0, 100)
+        }
+    }
+
+    suspend fun saveAudioBalance(balance: Int) {
+        context.auraPodDataStore.edit { prefs ->
+            prefs[Keys.AUDIO_BALANCE] = UtilityHelpers.snapAudioBalance(balance)
         }
     }
 

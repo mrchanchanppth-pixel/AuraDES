@@ -3,11 +3,15 @@ package com.aurades.app.ui.i18n
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.aurades.app.data.AppLanguage
+import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.MicBoostMode
+import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
+import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
+import kotlin.math.abs
 
 @Immutable
 data class AppStrings(
@@ -19,6 +23,8 @@ data class AppStrings(
     val cancel: String,
     val save: String,
     val done: String,
+    val offValue: String,
+    val resetLabel: String,
 
     // Screen 1: Onboarding
     val welcomeTitle: String,
@@ -49,9 +55,6 @@ data class AppStrings(
     val soundModeSpatial: String,
     val soundModeAiAdaptive: String,
     val soundAndTuningHeader: String,
-    val aiAdaptiveBannerText: String,
-    val simulateGenreTemplate: String,
-    val aiManagedFooter: String,
     val subBassTitle: String,
     val subBassShortTitle: String,
     val surroundWidthTitle: String,
@@ -71,6 +74,68 @@ data class AppStrings(
     val renameDeviceTitle: String,
     val renameDevicePlaceholder: String,
 
+    // Utilities & Care Section + 4 Sub-Pages
+    val utilitiesAndCareHeader: String,
+    val safeVolumeTitle: String,
+    val safeVolumeMaxTemplate: String,
+    val safeVolumeToggleTitle: String,
+    val safeVolumeToggleSubtitle: String,
+    val safeVolumeLimitHeader: String,
+    val safeVolumeLimitLabel: String,
+    val safeVolumeBadgeSafe: String,
+    val safeVolumeBadgeHigh: String,
+    val safeVolumeFooterDesc: String,
+
+    val sleepTimerTitle: String,
+    val sleepTimerDurationHeader: String,
+    val sleepTimer15Min: String,
+    val sleepTimer30Min: String,
+    val sleepTimer45Min: String,
+    val sleepTimer1Hour: String,
+    val sleepTimerActiveSubtitle: String,
+    val sleepTimerPausedSubtitle: String,
+    val sleepTimerPauseButton: String,
+    val sleepTimerResumeButton: String,
+    val sleepTimerCancelButton: String,
+    val sleepTimerFooterDesc: String,
+
+    val focusSoundsTitle: String,
+    val focusSoundsShortTitle: String,
+    val focusSoundsAmbientHeader: String,
+    val focusSoundOffDesc: String,
+    val focusSoundRain: String,
+    val focusSoundRainDesc: String,
+    val focusSoundOcean: String,
+    val focusSoundOceanDesc: String,
+    val focusSoundFireplace: String,
+    val focusSoundFireplaceDesc: String,
+    val focusSoundWhiteNoise: String,
+    val focusSoundWhiteNoiseDesc: String,
+    val focusSoundPreviewHeader: String,
+    val focusSoundPlayingStatus: String,
+    val focusSoundPausedStatus: String,
+    val focusSoundVolumeLabel: String,
+    val focusSoundFooterDesc: String,
+
+    val balanceCleanerTitle: String,
+    val balanceCleanerShortTitle: String,
+    val balanceHeader: String,
+    val balanceChannelLabel: String,
+    val balanceCenter: String,
+    val balanceLeftShort: String,
+    val balanceRightShort: String,
+    val balanceLeftFull: String,
+    val balanceRightFull: String,
+    val speakerCleanerHeader: String,
+    val speakerCleanerTitle: String,
+    val speakerCleanerReadyDesc: String,
+    val speakerCleanerRunningTemplate: String,
+    val speakerCleanerDoneDesc: String,
+    val speakerCleanerStartButton: String,
+    val speakerCleanerStopButton: String,
+    val speakerCleanerCleaningBadge: String,
+    val balanceCleanerFooterDesc: String,
+
     // Tuning Sub-Pages (Smart Presets + Custom Fine-Tuning)
     val smartPresetsHeader: String,
     val customFineTuningHeader: String,
@@ -84,7 +149,7 @@ data class AppStrings(
     val vocalFooterDesc: String,
     val micFooterDesc: String,
 
-    // Sub-Bass Presets (no bracketed percentages)
+    // Sub-Bass Presets
     val subBassOff: String,
     val subBassOffDesc: String,
     val subBassBalanced: String,
@@ -96,7 +161,7 @@ data class AppStrings(
     val subBassMax: String,
     val subBassMaxDesc: String,
 
-    // 3D Surround Presets (no bracketed percentages)
+    // 3D Surround Presets
     val surroundStudio: String,
     val surroundStudioDesc: String,
     val surroundNatural: String,
@@ -106,7 +171,7 @@ data class AppStrings(
     val surroundCinema: String,
     val surroundCinemaDesc: String,
 
-    // Vocal Clarity Presets (no bracketed percentages)
+    // Vocal Clarity Presets
     val vocalWarm: String,
     val vocalWarmDesc: String,
     val vocalNatural: String,
@@ -225,6 +290,54 @@ data class AppStrings(
         MicBoostMode.OUTDOOR_ENC -> micModeOutdoorEncDesc
     }
 
+    fun sleepTimerPresetLabel(preset: SleepTimerPreset): String = when (preset) {
+        SleepTimerPreset.OFF -> offValue
+        SleepTimerPreset.MIN_15 -> sleepTimer15Min
+        SleepTimerPreset.MIN_30 -> sleepTimer30Min
+        SleepTimerPreset.MIN_45 -> sleepTimer45Min
+        SleepTimerPreset.HOUR_1 -> sleepTimer1Hour
+    }
+
+    fun sleepTimerRowValue(preset: SleepTimerPreset, remainingSeconds: Int): String {
+        if (preset == SleepTimerPreset.OFF || remainingSeconds <= 0) return offValue
+        return UtilityHelpers.formatCountdown(remainingSeconds)
+    }
+
+    fun safeVolumeRowValue(enabled: Boolean, limitPercent: Int): String {
+        return if (enabled) safeVolumeMaxTemplate.format(limitPercent) else offValue
+    }
+
+    fun focusSoundLabel(option: FocusSoundOption): String = when (option) {
+        FocusSoundOption.OFF -> offValue
+        FocusSoundOption.RAIN -> focusSoundRain
+        FocusSoundOption.OCEAN_WAVES -> focusSoundOcean
+        FocusSoundOption.SOFT_FIREPLACE -> focusSoundFireplace
+        FocusSoundOption.WHITE_NOISE -> focusSoundWhiteNoise
+    }
+
+    fun focusSoundDesc(option: FocusSoundOption): String = when (option) {
+        FocusSoundOption.OFF -> focusSoundOffDesc
+        FocusSoundOption.RAIN -> focusSoundRainDesc
+        FocusSoundOption.OCEAN_WAVES -> focusSoundOceanDesc
+        FocusSoundOption.SOFT_FIREPLACE -> focusSoundFireplaceDesc
+        FocusSoundOption.WHITE_NOISE -> focusSoundWhiteNoiseDesc
+    }
+
+    fun balanceRowValue(balance: Int, isCleaning: Boolean): String {
+        if (isCleaning) return speakerCleanerCleaningBadge
+        return when {
+            balance == 0 -> balanceCenter
+            balance < 0 -> "$balanceLeftShort ${abs(balance)}%"
+            else -> "$balanceRightShort ${abs(balance)}%"
+        }
+    }
+
+    fun balanceDetailedLabel(balance: Int): String = when {
+        balance == 0 -> balanceCenter
+        balance < 0 -> "$balanceLeftFull ${abs(balance)}%"
+        else -> "$balanceRightFull ${abs(balance)}%"
+    }
+
     // Minimalist main-list values without percentage parentheses
     fun subBassValueLabel(percent: Int): String = subBassPresetLabel(SubBassPreset.fromPercent(percent))
     fun surroundValueLabel(percent: Int): String = surroundPresetLabel(SurroundPreset.fromPercent(percent))
@@ -239,6 +352,8 @@ val EnglishStrings = AppStrings(
     cancel = "Cancel",
     save = "Save",
     done = "Done",
+    offValue = "Off",
+    resetLabel = "Reset",
 
     welcomeTitle = "Welcome to AuraPod",
     welcomeSubtitle = "Configure your sound experience for Aura fit D02",
@@ -266,9 +381,6 @@ val EnglishStrings = AppStrings(
     soundModeSpatial = "3D Spatial",
     soundModeAiAdaptive = "AI Adaptive",
     soundAndTuningHeader = "SOUND & TUNING",
-    aiAdaptiveBannerText = "AI Adaptive Active • Auto-tuning EQ by genre",
-    simulateGenreTemplate = "Simulate Genre: %s (Tap to test)",
-    aiManagedFooter = "Sound tuning is managed automatically while AI Adaptive is active. Switch to Natural or 3D Spatial for manual adjustments.",
     subBassTitle = "Sub-Bass (Chest Thump)",
     subBassShortTitle = "Sub-Bass",
     surroundWidthTitle = "3D Surround Width",
@@ -287,6 +399,67 @@ val EnglishStrings = AppStrings(
     forgetAction = "Forget Device",
     renameDeviceTitle = "Rename Device",
     renameDevicePlaceholder = "Enter headphone name",
+
+    utilitiesAndCareHeader = "UTILITIES & CARE",
+    safeVolumeTitle = "Safe Volume Limiter",
+    safeVolumeMaxTemplate = "%d%% Max",
+    safeVolumeToggleTitle = "Limit Maximum Volume",
+    safeVolumeToggleSubtitle = "Protect hearing during extended listening sessions",
+    safeVolumeLimitHeader = "MAXIMUM OUTPUT CEILING",
+    safeVolumeLimitLabel = "Volume Ceiling",
+    safeVolumeBadgeSafe = "Safe Listening Level",
+    safeVolumeBadgeHigh = "High Output Level",
+    safeVolumeFooterDesc = "Caps peak earbud output between 70% and 100% to help prevent listening fatigue and protect long-term hearing health.",
+
+    sleepTimerTitle = "Sleep Timer",
+    sleepTimerDurationHeader = "TIMER DURATION",
+    sleepTimer15Min = "15 min",
+    sleepTimer30Min = "30 min",
+    sleepTimer45Min = "45 min",
+    sleepTimer1Hour = "1 hour",
+    sleepTimerActiveSubtitle = "Audio will pause automatically when timer ends",
+    sleepTimerPausedSubtitle = "Countdown paused",
+    sleepTimerPauseButton = "Pause",
+    sleepTimerResumeButton = "Resume",
+    sleepTimerCancelButton = "Cancel Timer",
+    sleepTimerFooterDesc = "Ideal for falling asleep to music, podcasts, or focus sounds without draining your Aura fit D02 battery overnight.",
+
+    focusSoundsTitle = "Background Focus Sounds",
+    focusSoundsShortTitle = "Focus Sounds",
+    focusSoundsAmbientHeader = "OFFLINE AMBIENT SOUNDS",
+    focusSoundOffDesc = "No ambient background layer active",
+    focusSoundRain = "Rain",
+    focusSoundRainDesc = "Gentle steady rainfall for calm concentration",
+    focusSoundOcean = "Ocean Waves",
+    focusSoundOceanDesc = "Rhythmic coastal surf for deep relaxation",
+    focusSoundFireplace = "Soft Fireplace",
+    focusSoundFireplaceDesc = "Warm crackling hearth ambience for study",
+    focusSoundWhiteNoise = "White Noise",
+    focusSoundWhiteNoiseDesc = "Balanced broadband sound masking distractions",
+    focusSoundPreviewHeader = "AMBIENT PREVIEW",
+    focusSoundPlayingStatus = "Preview Playing • Offline",
+    focusSoundPausedStatus = "Preview Paused",
+    focusSoundVolumeLabel = "Ambient Level",
+    focusSoundFooterDesc = "Offline ambient previews let you layer calming textures underneath calls, reading, or deep work sessions.",
+
+    balanceCleanerTitle = "Audio Balance & Speaker Cleaner",
+    balanceCleanerShortTitle = "Balance & Cleaner",
+    balanceHeader = "LEFT / RIGHT AUDIO BALANCE",
+    balanceChannelLabel = "Stereo Balance",
+    balanceCenter = "Center",
+    balanceLeftShort = "L",
+    balanceRightShort = "R",
+    balanceLeftFull = "Left",
+    balanceRightFull = "Right",
+    speakerCleanerHeader = "SPEAKER CLEANER",
+    speakerCleanerTitle = "165 Hz Acoustic Pulse",
+    speakerCleanerReadyDesc = "Uses low-frequency vibration waves to help clear dust and moisture from earbud mesh grilles.",
+    speakerCleanerRunningTemplate = "Emitting cleaning wave • %ds remaining",
+    speakerCleanerDoneDesc = "Acoustic cleaning cycle complete. Wipe speaker mesh gently with a dry cloth.",
+    speakerCleanerStartButton = "Eject Dust & Moisture",
+    speakerCleanerStopButton = "Stop Cleaning",
+    speakerCleanerCleaningBadge = "Cleaning",
+    balanceCleanerFooterDesc = "Remove earbuds from your ears before running the acoustic speaker cleaner for best moisture and lint ejection.",
 
     smartPresetsHeader = "SMART PRESETS",
     customFineTuningHeader = "CUSTOM FINE-TUNING",
@@ -382,6 +555,8 @@ val KhmerStrings = AppStrings(
     cancel = "បោះបង់",
     save = "រក្សាទុក",
     done = "រួចរាល់",
+    offValue = "បិទ",
+    resetLabel = "កំណត់ដើម",
 
     welcomeTitle = "សូមស្វាគមន៍មកកាន់ AuraPod",
     welcomeSubtitle = "កំណត់បទពិសោធន៍សំឡេងសម្រាប់ Aura fit D02",
@@ -409,9 +584,6 @@ val KhmerStrings = AppStrings(
     soundModeSpatial = "3D Spatial",
     soundModeAiAdaptive = "AI សម្រប",
     soundAndTuningHeader = "សំឡេង និងការលៃតម្រូវ",
-    aiAdaptiveBannerText = "AI សម្របសកម្ម • លៃតម្រូវ EQ តាមប្រភេទភ្លេង",
-    simulateGenreTemplate = "សាកល្បងភ្លេង៖ %s (ចុចដើម្បីសាក)",
-    aiManagedFooter = "ការលៃតម្រូវសំឡេងត្រូវបានគ្រប់គ្រងដោយស្វ័យប្រវត្តិពេល AI សម្រប កំពុងដំណើរការ។ ប្តូរទៅ ធម្មជាតិ ឬ 3D Spatial ដើម្បីកំណត់ដោយខ្លួនឯង។",
     subBassTitle = "បាសជ្រៅ (Chest Thump)",
     subBassShortTitle = "បាសជ្រៅ",
     surroundWidthTitle = "ទទឹងសំឡេង 3D",
@@ -430,6 +602,67 @@ val KhmerStrings = AppStrings(
     forgetAction = "បំភ្លេច",
     renameDeviceTitle = "ប្តូរឈ្មោះឧបករណ៍",
     renameDevicePlaceholder = "បញ្ចូលឈ្មោះកាសថ្មី",
+
+    utilitiesAndCareHeader = "ឧបករណ៍ជំនួយ និងការថែទាំ",
+    safeVolumeTitle = "កំណត់កម្រិតសំឡេងសុវត្ថិភាព",
+    safeVolumeMaxTemplate = "អតិបរមា %d%%",
+    safeVolumeToggleTitle = "បើកការកំណត់សំឡេងអតិបរមា",
+    safeVolumeToggleSubtitle = "ការពារត្រចៀកពេលស្តាប់រយៈពេលយូរ",
+    safeVolumeLimitHeader = "កម្រិតសំឡេងអតិបរមា",
+    safeVolumeLimitLabel = "កម្រិតកំណត់",
+    safeVolumeBadgeSafe = "កម្រិតសុវត្ថិភាពត្រចៀក",
+    safeVolumeBadgeHigh = "កម្រិតសំឡេងខ្លាំង",
+    safeVolumeFooterDesc = "កំណត់សំឡេងអតិបរមាចន្លោះ 70% ដល់ 100% ដើម្បីការពារសុខភាពត្រចៀក និងកាត់បន្ថយការឈឺត្រចៀក។",
+
+    sleepTimerTitle = "ម៉ោងកំណត់គេង",
+    sleepTimerDurationHeader = "រយៈពេលកំណត់",
+    sleepTimer15Min = "15 នាទី",
+    sleepTimer30Min = "30 នាទី",
+    sleepTimer45Min = "45 នាទី",
+    sleepTimer1Hour = "1 ម៉ោង",
+    sleepTimerActiveSubtitle = "សំឡេងនឹងផ្អាកដោយស្វ័យប្រវត្តិពេលអស់ម៉ោង",
+    sleepTimerPausedSubtitle = "បានផ្អាកការរាប់ថយក្រោយ",
+    sleepTimerPauseButton = "ផ្អាក",
+    sleepTimerResumeButton = "បន្ត",
+    sleepTimerCancelButton = "បោះបង់ម៉ោង",
+    sleepTimerFooterDesc = "ស័ក្តិសមសម្រាប់ការស្តាប់ភ្លេង ឬ Podcast មុនពេលគេង ដើម្បីសន្សំសំចៃថ្ម Aura fit D02។",
+
+    focusSoundsTitle = "សំឡេងផ្តោតអារម្មណ៍ផ្ទៃក្រោយ",
+    focusSoundsShortTitle = "សំឡេងផ្តោតអារម្មណ៍",
+    focusSoundsAmbientHeader = "សំឡេងធម្មជាតិក្រៅបណ្តាញ",
+    focusSoundOffDesc = "មិនមានសំឡេងផ្ទៃក្រោយសកម្មទេ",
+    focusSoundRain = "សំឡេងភ្លៀង",
+    focusSoundRainDesc = "ដំណក់ភ្លៀងធ្លាក់តិចៗ ជួយឱ្យស្ងប់អារម្មណ៍",
+    focusSoundOcean = "រលកសមុទ្រ",
+    focusSoundOceanDesc = "សំឡេងរលកសមុទ្របក់បោក សម្រាប់ការសម្រាក",
+    focusSoundFireplace = "ភ្លើងចង្ក្រានទន់ៗ",
+    focusSoundFireplaceDesc = "សំឡេងភ្លើងឆេះកក់ក្តៅ សម្រាប់ការសិក្សា",
+    focusSoundWhiteNoise = "White Noise",
+    focusSoundWhiteNoiseDesc = "សំឡេងថេរជួយកាត់បន្ថយការរំខានជុំវិញ",
+    focusSoundPreviewHeader = "សាកល្បងសំឡេងផ្ទៃក្រោយ",
+    focusSoundPlayingStatus = "កំពុងចាក់សាកល្បង • ក្រៅបណ្តាញ",
+    focusSoundPausedStatus = "បានផ្អាកការសាកល្បង",
+    focusSoundVolumeLabel = "កម្រិតសំឡេងផ្ទៃក្រោយ",
+    focusSoundFooterDesc = "សាកល្បងសំឡេងធម្មជាតិក្រៅបណ្តាញ ដើម្បីជួយផ្តោតអារម្មណ៍ពេលអាន ឬធ្វើការ។",
+
+    balanceCleanerTitle = "តុល្យភាពសំឡេង និងសម្អាតឧបករណ៍បំពង",
+    balanceCleanerShortTitle = "តុល្យភាព និងសម្អាត",
+    balanceHeader = "តុល្យភាពសំឡេង ឆ្វេង / ស្តាំ",
+    balanceChannelLabel = "តុល្យភាពឆានែល",
+    balanceCenter = "កណ្តាល",
+    balanceLeftShort = "ឆ្វេង",
+    balanceRightShort = "ស្តាំ",
+    balanceLeftFull = "ឆ្វេង",
+    balanceRightFull = "ស្តាំ",
+    speakerCleanerHeader = "មុខងារសម្អាតឧបករណ៍បំពងសំឡេង",
+    speakerCleanerTitle = "រលកសំឡេង 165 Hz",
+    speakerCleanerReadyDesc = "ប្រើរលករំញ័រប្រេកង់ទាបដើម្បីជួយដេញធូលី និងសំណើមចេញពីសំណាញ់កាស។",
+    speakerCleanerRunningTemplate = "កំពុងបញ្ចេញរលកសម្អាត • នៅសល់ %ds",
+    speakerCleanerDoneDesc = "ការសម្អាតបានបញ្ចប់។ សូមជូតសំណាញ់កាសថ្នមៗដោយក្រណាត់ស្ងួត។",
+    speakerCleanerStartButton = "បញ្ចេញធូលី និងសំណើម",
+    speakerCleanerStopButton = "បញ្ឈប់ការសម្អាត",
+    speakerCleanerCleaningBadge = "កំពុងសម្អាត",
+    balanceCleanerFooterDesc = "សូមដោះកាសចេញពីត្រចៀកមុនពេលចុចសម្អាត ដើម្បីទទួលបានប្រសិទ្ធភាពខ្ពស់បំផុត។",
 
     smartPresetsHeader = "ការកំណត់ឆ្លាតវៃ",
     customFineTuningHeader = "ការលៃតម្រូវដោយផ្ទាល់",
@@ -514,7 +747,7 @@ val KhmerStrings = AppStrings(
     installPermissionHint = "សូមបើក \"ដំឡើងកម្មវិធីមិនស្គាល់ប្រភព\" សម្រាប់ AuraPod Pro ដើម្បីបញ្ចប់។",
     retryDownloadButton = "សាកល្បងម្តងទៀត",
     exitPreviewButton = "ចាកចេញពីការសាកល្បង",
-    previewCompletedHint = "ការសាកល្បងទាញយកបានបញ្ចប់។ មិនមានការដំឡើង APK ក្នុងរបៀបសាកល្បងទេ។"
+    previewCompletedHint = "ការសាកល្បងទាញយកបានបញ្ចប់។ មិនមានការដំឡេង APK ក្នុងរបៀបសាកល្បងទេ។"
 )
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {
