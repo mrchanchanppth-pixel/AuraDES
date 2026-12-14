@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurades.app.BuildConfig
+import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.SafeVolumeController
+import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
@@ -24,6 +26,8 @@ import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
 import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.service.FocusSoundService
+import com.aurades.app.service.FocusSoundStateHolder
 import com.aurades.app.service.SleepTimerService
 import com.aurades.app.service.SleepTimerStateHolder
 import kotlinx.coroutines.Job
@@ -40,6 +44,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     private val repository = PreferencesRepository(application.applicationContext)
     private val safeVolumeController = SafeVolumeController.getInstance(application.applicationContext)
+    private val auraAudioEngine = AuraAudioEngine.getInstance()
+    private val speakerCleanerEngine = SpeakerCleanerEngine()
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
     val uiState: StateFlow<AuraPodUiState> = _uiState.asStateFlow()
@@ -50,12 +56,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var tuningPersistJob: Job? = null
     private var micPersistJob: Job? = null
     private var safeVolumePersistJob: Job? = null
-    private var utilityPersistJob: Job? = null
+    private var focusVolumePersistJob: Job? = null
+    private var balancePersistJob: Job? = null
     private var speakerCleanJob: Job? = null
     private var manualCheckProgressJob: Job? = null
 
     init {
         observeSleepTimerState()
+        observeFocusSoundState()
         hydrateInitialState()
         checkForUpdates(isManual = false)
     }
@@ -69,6 +77,32 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                         sleepTimerRemainingSeconds = timerState.remainingSeconds,
                         sleepTimerPaused = timerState.isPaused
                     )
+                }
+            }
+        }
+    }
+
+    private fun observeFocusSoundState() {
+        viewModelScope.launch {
+            FocusSoundStateHolder.state.collect { focusState ->
+                _uiState.update { current ->
+                    when {
+                        focusState.isServiceRunning -> current.copy(
+                            focusSound = focusState.sound,
+                            focusSoundPlaying = focusState.isPlaying,
+                            focusSoundVolume = focusState.volumePercent
+                        )
+
+                        focusState.stoppedExternally -> current.copy(
+                            focusSound = FocusSoundOption.OFF,
+                            focusSoundPlaying = false
+                        )
+
+                        else -> current.copy(focusSoundPlaying = false)
+                    }
+                }
+                if (focusState.stoppedExternally) {
+                    repository.saveFocusSound(FocusSoundOption.OFF, _uiState.value.focusSoundVolume)
                 }
             }
         }
@@ -115,9 +149,19 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     backgroundService = prefs.backgroundService,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
-                    focusSound = prefs.focusSound,
-                    focusSoundPlaying = prefs.focusSound != FocusSoundOption.OFF,
-                    focusSoundVolume = prefs.focusSoundVolume,
+                    focusSound = if (FocusSoundStateHolder.isServiceRunning()) {
+                        FocusSoundStateHolder.state.value.sound
+                    } else {
+                        prefs.focusSound
+                    },
+                    focusSoundPlaying = FocusSoundStateHolder.state.value.let {
+                        it.isServiceRunning && it.isPlaying
+                    },
+                    focusSoundVolume = if (FocusSoundStateHolder.isServiceRunning()) {
+                        FocusSoundStateHolder.state.value.volumePercent
+                    } else {
+                        prefs.focusSoundVolume
+                    },
                     audioBalance = prefs.audioBalance
                 )
             }
@@ -127,6 +171,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 limitPercent = prefs.safeVolumeLimit,
                 applyImmediately = false
             )
+            auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
         }
     }
 
@@ -228,13 +273,17 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun cancelUtilityTimers() {
-        SleepTimerService.cancel(getApplication<Application>().applicationContext)
+        val context = getApplication<Application>().applicationContext
+        SleepTimerService.cancel(context)
+        FocusSoundService.stop(context)
+        speakerCleanerEngine.stop()
         speakerCleanJob?.cancel()
         _uiState.update {
             it.copy(
                 sleepTimerPreset = SleepTimerPreset.OFF,
                 sleepTimerRemainingSeconds = 0,
                 sleepTimerPaused = false,
+                focusSoundPlaying = false,
                 isSpeakerCleaning = false,
                 speakerCleanSecondsLeft = 0,
                 speakerCleanCompleted = false
@@ -378,27 +427,39 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectFocusSound(option: FocusSoundOption) {
+        val context = getApplication<Application>().applicationContext
+        val vol = _uiState.value.focusSoundVolume
         _uiState.update {
             it.copy(
                 focusSound = option,
                 focusSoundPlaying = option != FocusSoundOption.OFF
             )
         }
-        val vol = _uiState.value.focusSoundVolume
+        if (option == FocusSoundOption.OFF) {
+            FocusSoundService.stop(context)
+        } else {
+            FocusSoundService.play(context, option, vol)
+        }
         viewModelScope.launch { repository.saveFocusSound(option, vol) }
     }
 
     fun toggleFocusSoundPreview() {
         val current = _uiState.value
         if (current.focusSound == FocusSoundOption.OFF) return
-        _uiState.update { it.copy(focusSoundPlaying = !it.focusSoundPlaying) }
+        val context = getApplication<Application>().applicationContext
+        FocusSoundService.togglePause(
+            context = context,
+            fallbackSound = current.focusSound,
+            volumePercent = current.focusSoundVolume
+        )
     }
 
     fun setFocusSoundVolume(volume: Int) {
         val clamped = volume.coerceIn(0, 100)
         _uiState.update { it.copy(focusSoundVolume = clamped) }
-        utilityPersistJob?.cancel()
-        utilityPersistJob = viewModelScope.launch {
+        FocusSoundService.setVolume(getApplication<Application>().applicationContext, clamped)
+        focusVolumePersistJob?.cancel()
+        focusVolumePersistJob = viewModelScope.launch {
             delay(150L)
             val snap = _uiState.value
             repository.saveFocusSound(snap.focusSound, snap.focusSoundVolume)
@@ -408,8 +469,9 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun setAudioBalance(rawBalance: Int) {
         val snapped = UtilityHelpers.snapAudioBalance(rawBalance)
         _uiState.update { it.copy(audioBalance = snapped) }
-        utilityPersistJob?.cancel()
-        utilityPersistJob = viewModelScope.launch {
+        auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(snapped))
+        balancePersistJob?.cancel()
+        balancePersistJob = viewModelScope.launch {
             delay(150L)
             repository.saveAudioBalance(_uiState.value.audioBalance)
         }
@@ -417,22 +479,18 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetAudioBalance() {
         _uiState.update { it.copy(audioBalance = 0) }
+        auraAudioEngine.setStereoBalance(0f)
+        balancePersistJob?.cancel()
         viewModelScope.launch { repository.saveAudioBalance(0) }
     }
 
     fun toggleSpeakerCleaner() {
         if (_uiState.value.isSpeakerCleaning) {
-            speakerCleanJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    isSpeakerCleaning = false,
-                    speakerCleanSecondsLeft = 0,
-                    speakerCleanCompleted = false
-                )
-            }
+            stopSpeakerCleanerIfRunning()
             return
         }
 
+        speakerCleanerEngine.stop()
         speakerCleanJob?.cancel()
         speakerCleanJob = viewModelScope.launch {
             _uiState.update {
@@ -442,9 +500,17 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     speakerCleanCompleted = false
                 )
             }
-            for (remaining in (UtilityHelpers.SPEAKER_CLEAN_DURATION_SEC - 1) downTo 0) {
-                delay(1000L)
-                if (remaining == 0) {
+            speakerCleanerEngine.runCleaningCycle(
+                onSecondsRemaining = { remaining ->
+                    _uiState.update { current ->
+                        if (current.isSpeakerCleaning) {
+                            current.copy(speakerCleanSecondsLeft = remaining)
+                        } else {
+                            current
+                        }
+                    }
+                },
+                onCompleted = {
                     _uiState.update {
                         it.copy(
                             isSpeakerCleaning = false,
@@ -452,11 +518,29 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                             speakerCleanCompleted = true
                         )
                     }
-                } else {
-                    _uiState.update { it.copy(speakerCleanSecondsLeft = remaining) }
                 }
+            )
+        }
+    }
+
+    fun stopSpeakerCleanerIfRunning() {
+        speakerCleanerEngine.stop()
+        speakerCleanJob?.cancel()
+        speakerCleanJob = null
+        if (_uiState.value.isSpeakerCleaning) {
+            _uiState.update {
+                it.copy(
+                    isSpeakerCleaning = false,
+                    speakerCleanSecondsLeft = 0,
+                    speakerCleanCompleted = false
+                )
             }
         }
+    }
+
+    override fun onCleared() {
+        speakerCleanerEngine.stop()
+        super.onCleared()
     }
 
     fun renameDevice(newName: String) {

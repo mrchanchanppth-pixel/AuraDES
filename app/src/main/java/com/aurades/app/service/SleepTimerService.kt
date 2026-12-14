@@ -160,6 +160,7 @@ class SleepTimerService : Service() {
         remainingSeconds = 0
         isPaused = false
 
+        FocusSoundService.pauseIfPlaying(applicationContext)
         MediaPauseController.pauseActiveMedia(applicationContext)
 
         SleepTimerStateHolder.reset()

@@ -1,6 +1,8 @@
 package com.aurades.app.data
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.roundToInt
 
 enum class AccentColorOption(
@@ -179,6 +181,7 @@ object UtilityHelpers {
     const val SAFE_VOLUME_MIN = 70
     const val SAFE_VOLUME_MAX = 100
     const val SPEAKER_CLEAN_DURATION_SEC = 15
+    const val MAX_BALANCE_ATTENUATION_DB = -60f
 
     fun clampSafeVolume(percent: Int): Int =
         percent.coerceIn(SAFE_VOLUME_MIN, SAFE_VOLUME_MAX)
@@ -211,6 +214,31 @@ object UtilityHelpers {
     fun snapAudioBalance(raw: Int): Int {
         val clamped = raw.coerceIn(-50, 50)
         return if (clamped in -2..2) 0 else clamped
+    }
+
+    /**
+     * Converts the persisted UI balance (-50..50) into a normalized stereo balance (-1.0f..+1.0f).
+     */
+    fun balanceToNormalized(audioBalance: Int): Float =
+        (snapAudioBalance(audioBalance) / 50f).coerceIn(-1f, 1f)
+
+    /**
+     * Calculates per-channel input gain in dB (channel 0 = Left, channel 1 = Right) for DynamicsProcessing.
+     * Center (0.0f) restores exact (0f dB, 0f dB); Left (< 0) attenuates Right; Right (> 0) attenuates Left.
+     */
+    fun calculateStereoBalanceGainsDb(normalizedBalance: Float): Pair<Float, Float> {
+        val clamped = normalizedBalance.coerceIn(-1f, 1f)
+        if (abs(clamped) < 0.001f) return 0f to 0f
+
+        val oppositeAmplitude = (1f - abs(clamped)).coerceAtLeast(0.001f)
+        val attenuationDb = (20.0 * log10(oppositeAmplitude.toDouble())).toFloat()
+            .coerceIn(MAX_BALANCE_ATTENUATION_DB, 0f)
+
+        return if (clamped < 0f) {
+            0f to attenuationDb
+        } else {
+            attenuationDb to 0f
+        }
     }
 
     fun formatCountdown(totalSeconds: Int): String {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
@@ -77,7 +79,20 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
     var askedNotificationPermission by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* SleepTimerService runs regardless; ongoing notification shows automatically if granted */ }
+    ) { /* Foreground services run regardless; ongoing notification shows automatically if granted */ }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !askedNotificationPermission &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     AuraPodTheme(accentColorOption = uiState.accentColor) {
         CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -274,16 +289,8 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 uiState = uiState,
                                 onBack = { navController.popBackStack() },
                                 onSelectPreset = { preset ->
-                                    if (preset != SleepTimerPreset.OFF &&
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        !askedNotificationPermission &&
-                                        ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        askedNotificationPermission = true
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    if (preset != SleepTimerPreset.OFF) {
+                                        requestNotificationPermissionIfNeeded()
                                     }
                                     viewModel.selectSleepTimer(preset)
                                 },
@@ -296,16 +303,32 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             FocusSoundsScreen(
                                 uiState = uiState,
                                 onBack = { navController.popBackStack() },
-                                onSelectSound = viewModel::selectFocusSound,
-                                onTogglePlayPause = viewModel::toggleFocusSoundPreview,
+                                onSelectSound = { option ->
+                                    if (option != FocusSoundOption.OFF) {
+                                        requestNotificationPermissionIfNeeded()
+                                    }
+                                    viewModel.selectFocusSound(option)
+                                },
+                                onTogglePlayPause = {
+                                    if (!uiState.focusSoundPlaying && uiState.focusSound != FocusSoundOption.OFF) {
+                                        requestNotificationPermissionIfNeeded()
+                                    }
+                                    viewModel.toggleFocusSoundPreview()
+                                },
                                 onVolumeChange = viewModel::setFocusSoundVolume
                             )
                         }
 
                         composable(AuraRoutes.UTILITY_BALANCE_CLEANER) {
+                            DisposableEffect(Unit) {
+                                onDispose { viewModel.stopSpeakerCleanerIfRunning() }
+                            }
                             BalanceAndCleanerScreen(
                                 uiState = uiState,
-                                onBack = { navController.popBackStack() },
+                                onBack = {
+                                    viewModel.stopSpeakerCleanerIfRunning()
+                                    navController.popBackStack()
+                                },
                                 onBalanceChange = viewModel::setAudioBalance,
                                 onResetBalance = viewModel::resetAudioBalance,
                                 onToggleSpeakerCleaner = viewModel::toggleSpeakerCleaner

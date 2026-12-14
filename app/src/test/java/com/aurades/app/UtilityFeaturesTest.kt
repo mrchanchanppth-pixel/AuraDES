@@ -1,9 +1,12 @@
 package com.aurades.app
 
+import com.aurades.app.audio.ProceduralAmbientSynthesizer
+import com.aurades.app.audio.SpeakerCleanerPcmGenerator
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.UtilityHelpers
+import com.aurades.app.service.FocusSoundStateHolder
 import com.aurades.app.service.SleepTimerStateHolder
 import com.aurades.app.ui.i18n.stringsForLanguage
 import org.junit.Assert.assertEquals
@@ -11,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class UtilityFeaturesTest {
 
@@ -159,5 +163,135 @@ class UtilityFeaturesTest {
         assertFalse(SleepTimerStateHolder.isServiceRunning())
 
         SleepTimerStateHolder.reset()
+    }
+
+    @Test
+    fun speakerCleanerPcm_synthesizes165HzToneWithSmooth50msFades() {
+        assertEquals(44_100, SpeakerCleanerPcmGenerator.SAMPLE_RATE)
+        assertEquals(15, SpeakerCleanerPcmGenerator.DURATION_SECONDS)
+        assertEquals(50, SpeakerCleanerPcmGenerator.FADE_MS)
+        assertEquals(661_500, SpeakerCleanerPcmGenerator.TOTAL_SAMPLES)
+        assertEquals(2_205, SpeakerCleanerPcmGenerator.FADE_SAMPLES)
+
+        // Exact zero envelope at very start and very end (no clicks/pops)
+        assertEquals(0.0, SpeakerCleanerPcmGenerator.envelopeAt(0), 1e-6)
+        assertEquals(0.0, SpeakerCleanerPcmGenerator.envelopeAt(SpeakerCleanerPcmGenerator.TOTAL_SAMPLES - 1), 1e-6)
+        assertEquals(1.0, SpeakerCleanerPcmGenerator.envelopeAt(SpeakerCleanerPcmGenerator.FADE_SAMPLES), 1e-6)
+        assertTrue(
+            SpeakerCleanerPcmGenerator.envelopeAt(SpeakerCleanerPcmGenerator.FADE_SAMPLES / 2) in 0.45..0.55
+        )
+
+        // Verify 1 second of steady-state tone has dominant 165 Hz frequency and strong clean amplitude
+        val oneSecond = ShortArray(SpeakerCleanerPcmGenerator.SAMPLE_RATE)
+        val written = SpeakerCleanerPcmGenerator.fillChunk(
+            buffer = oneSecond,
+            startSampleIndex = SpeakerCleanerPcmGenerator.SAMPLE_RATE,
+            sampleCount = oneSecond.size
+        )
+        assertEquals(SpeakerCleanerPcmGenerator.SAMPLE_RATE, written)
+
+        var peak = 0
+        var risingZeroCrossings = 0
+        for (i in 1 until written) {
+            peak = maxOf(peak, abs(oneSecond[i].toInt()))
+            if (oneSecond[i - 1] <= 0 && oneSecond[i] > 0) {
+                risingZeroCrossings++
+            }
+        }
+        assertTrue("Expected clean non-clipping peak amplitude, got $peak", peak in 28_000..32_767)
+        assertTrue("Expected ~165 Hz rising zero crossings, got $risingZeroCrossings", risingZeroCrossings in 164..166)
+    }
+
+    @Test
+    fun stereoBalanceGainsDb_restoresZeroAtCenterAndAttenuatesOppositeChannel() {
+        assertEquals(0f, UtilityHelpers.balanceToNormalized(0), 1e-5f)
+        assertEquals(0f, UtilityHelpers.balanceToNormalized(-2), 1e-5f)
+        assertEquals(-1f, UtilityHelpers.balanceToNormalized(-50), 1e-5f)
+        assertEquals(1f, UtilityHelpers.balanceToNormalized(50), 1e-5f)
+        assertEquals(-0.5f, UtilityHelpers.balanceToNormalized(-25), 1e-5f)
+
+        val (centerL, centerR) = UtilityHelpers.calculateStereoBalanceGainsDb(0f)
+        assertEquals(0f, centerL, 1e-5f)
+        assertEquals(0f, centerR, 1e-5f)
+
+        val (left50L, left50R) = UtilityHelpers.calculateStereoBalanceGainsDb(-0.5f)
+        assertEquals(0f, left50L, 1e-5f)
+        assertTrue("Expected ~-6 dB on right channel, got $left50R", left50R in -6.5f..-5.5f)
+
+        val (fullLeftL, fullLeftR) = UtilityHelpers.calculateStereoBalanceGainsDb(-1.0f)
+        assertEquals(0f, fullLeftL, 1e-5f)
+        assertEquals(UtilityHelpers.MAX_BALANCE_ATTENUATION_DB, fullLeftR, 1e-4f)
+
+        val (right50L, right50R) = UtilityHelpers.calculateStereoBalanceGainsDb(0.5f)
+        assertEquals(0f, right50R, 1e-5f)
+        assertTrue("Expected ~-6 dB on left channel, got $right50L", right50L in -6.5f..-5.5f)
+
+        for (step in -50..50 step 5) {
+            val (l, r) = UtilityHelpers.calculateStereoBalanceGainsDb(UtilityHelpers.balanceToNormalized(step))
+            assertTrue(l.isFinite() && l <= 0f && l >= UtilityHelpers.MAX_BALANCE_ATTENUATION_DB)
+            assertTrue(r.isFinite() && r <= 0f && r >= UtilityHelpers.MAX_BALANCE_ATTENUATION_DB)
+        }
+    }
+
+    @Test
+    fun proceduralAmbientSynthesizer_producesCleanStereoAudioAcrossAllModes() {
+        val synth = ProceduralAmbientSynthesizer(seed = 123456789L)
+        val buffer = ShortArray(4096 * 2)
+
+        // OFF must produce silence
+        synth.setMode(FocusSoundOption.OFF)
+        synth.fillStereoPcm(buffer, 4096)
+        assertTrue(buffer.all { it == 0.toShort() })
+
+        // Each active ambient mode produces non-silent, bounded stereo PCM
+        val activeModes = listOf(
+            FocusSoundOption.WHITE_NOISE,
+            FocusSoundOption.RAIN,
+            FocusSoundOption.OCEAN_WAVES,
+            FocusSoundOption.SOFT_FIREPLACE
+        )
+        for (mode in activeModes) {
+            synth.setMode(mode)
+            synth.setVolumePercent(80)
+            // Warm up filter & gain ramp
+            synth.fillStereoPcm(buffer, 4096)
+            synth.fillStereoPcm(buffer, 4096)
+
+            var maxL = 0
+            var maxR = 0
+            for (i in 0 until 4096) {
+                maxL = maxOf(maxL, abs(buffer[i * 2].toInt()))
+                maxR = maxOf(maxR, abs(buffer[i * 2 + 1].toInt()))
+            }
+            assertTrue("Expected audible left channel for $mode, got $maxL", maxL > 50)
+            assertTrue("Expected audible right channel for $mode, got $maxR", maxR > 50)
+            assertTrue("Left channel clipped for $mode: $maxL", maxL <= Short.MAX_VALUE)
+            assertTrue("Right channel clipped for $mode: $maxR", maxR <= Short.MAX_VALUE)
+        }
+
+        // Volume 0% smoothly ramps down to silence
+        synth.setVolumePercent(0)
+        repeat(6) { synth.fillStereoPcm(buffer, 4096) }
+        val residualPeak = buffer.maxOf { abs(it.toInt()) }
+        assertTrue("Expected near-silence at 0% volume, got $residualPeak", residualPeak <= 2)
+
+        // FocusSoundStateHolder transitions
+        FocusSoundStateHolder.reset()
+        assertFalse(FocusSoundStateHolder.isServiceRunning())
+        FocusSoundStateHolder.update(
+            sound = FocusSoundOption.RAIN,
+            isPlaying = true,
+            volumePercent = 70,
+            isServiceRunning = true
+        )
+        assertTrue(FocusSoundStateHolder.isServiceRunning())
+        assertTrue(FocusSoundStateHolder.state.value.isPlaying)
+        assertEquals(FocusSoundOption.RAIN, FocusSoundStateHolder.state.value.sound)
+
+        FocusSoundStateHolder.reset(stoppedExternally = true)
+        assertFalse(FocusSoundStateHolder.isServiceRunning())
+        assertTrue(FocusSoundStateHolder.state.value.stoppedExternally)
+        assertEquals(FocusSoundOption.OFF, FocusSoundStateHolder.state.value.sound)
+        FocusSoundStateHolder.reset()
     }
 }

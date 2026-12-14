@@ -17,6 +17,7 @@
 # Keep Android entry points, services, receivers & FileProvider
 -keep public class com.aurades.app.MainActivity { *; }
 -keep public class com.aurades.app.service.SleepTimerService { *; }
+-keep public class com.aurades.app.service.FocusSoundService { *; }
 -keep class * extends android.app.Service { *; }
 -keep class * extends android.content.BroadcastReceiver { *; }
 -keep class androidx.core.content.FileProvider { *; }

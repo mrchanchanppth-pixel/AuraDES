@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import kotlin.math.roundToInt
 
 private val Context.auraPodDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "aurapod_pro_prefs"
@@ -45,6 +47,7 @@ class PreferencesRepository(private val context: Context) {
         val FOCUS_SOUND = stringPreferencesKey("focus_sound")
         val FOCUS_SOUND_VOLUME = intPreferencesKey("focus_sound_volume")
         val AUDIO_BALANCE = intPreferencesKey("audio_balance")
+        val AUDIO_BALANCE_NORMALIZED = floatPreferencesKey("audio_balance_normalized")
     }
 
     val preferencesFlow: Flow<PersistedPrefs> = context.auraPodDataStore.data
@@ -89,7 +92,11 @@ class PreferencesRepository(private val context: Context) {
                 safeVolumeLimit = UtilityHelpers.clampSafeVolume(prefs[Keys.SAFE_VOLUME_LIMIT] ?: 85),
                 focusSound = FocusSoundOption.fromId(prefs[Keys.FOCUS_SOUND]),
                 focusSoundVolume = (prefs[Keys.FOCUS_SOUND_VOLUME] ?: 65).coerceIn(0, 100),
-                audioBalance = UtilityHelpers.snapAudioBalance(prefs[Keys.AUDIO_BALANCE] ?: 0)
+                audioBalance = UtilityHelpers.snapAudioBalance(
+                    prefs[Keys.AUDIO_BALANCE]
+                        ?: prefs[Keys.AUDIO_BALANCE_NORMALIZED]?.let { (it * 50f).roundToInt() }
+                        ?: 0
+                )
             )
         }
 
@@ -163,8 +170,10 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveAudioBalance(balance: Int) {
+        val snapped = UtilityHelpers.snapAudioBalance(balance)
         context.auraPodDataStore.edit { prefs ->
-            prefs[Keys.AUDIO_BALANCE] = UtilityHelpers.snapAudioBalance(balance)
+            prefs[Keys.AUDIO_BALANCE] = snapped
+            prefs[Keys.AUDIO_BALANCE_NORMALIZED] = UtilityHelpers.balanceToNormalized(snapped)
         }
     }
 
