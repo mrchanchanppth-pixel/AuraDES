@@ -145,7 +145,6 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     }
                                 },
                                 onSelectSoundMode = viewModel::selectSoundMode,
-                                onToggleAiAutoTune = viewModel::setAiAutoTune,
                                 onCycleAiGenre = viewModel::cycleActiveAiGenre,
                                 onOpenSubBass = {
                                     navController.navigate(AuraRoutes.TUNING_SUB_BASS) {

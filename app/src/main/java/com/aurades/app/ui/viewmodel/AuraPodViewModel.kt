@@ -42,7 +42,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var statusClearJob: Job? = null
     private var tuningPersistJob: Job? = null
     private var micPersistJob: Job? = null
-    private var aiAdaptationJob: Job? = null
     private var manualCheckProgressJob: Job? = null
 
     init {
@@ -95,22 +94,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     backgroundService = prefs.backgroundService
                 )
             }
-
-            syncAiAdaptationLoop(enabled = isAi)
-        }
-    }
-
-    private fun syncAiAdaptationLoop(enabled: Boolean) {
-        aiAdaptationJob?.cancel()
-        if (!enabled) return
-        aiAdaptationJob = viewModelScope.launch {
-            while (isActive) {
-                delay(5500L)
-                val snapshot = _uiState.value
-                if (snapshot.soundMode != SoundMode.AI_ADAPTIVE) break
-                val nextGenre = snapshot.activeAiGenre.next()
-                _uiState.update { SoundModeReducer.applyAiGenre(it, nextGenre) }
-            }
         }
     }
 
@@ -157,7 +140,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetOnboarding(onReset: () -> Unit) {
-        aiAdaptationJob?.cancel()
         _uiState.update {
             it.copy(
                 onboardingCompleted = false,
@@ -185,7 +167,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     isConnected = true
                 )
             }
-            syncAiAdaptationLoop(enabled = _uiState.value.soundMode == SoundMode.AI_ADAPTIVE)
             onConnected()
         }
     }
@@ -198,12 +179,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 isConnected = true
             )
         }
-        syncAiAdaptationLoop(enabled = _uiState.value.soundMode == SoundMode.AI_ADAPTIVE)
         onConnected()
     }
 
     fun forgetDevice(onForgotten: () -> Unit) {
-        aiAdaptationJob?.cancel()
         _uiState.update {
             it.copy(
                 isConnected = false,
@@ -217,15 +196,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectSoundMode(mode: SoundMode) {
         _uiState.update { SoundModeReducer.selectSoundMode(it, mode) }
-        val updated = _uiState.value
-        syncAiAdaptationLoop(enabled = updated.soundMode == SoundMode.AI_ADAPTIVE)
-        persistSoundStateDebounced(immediate = true)
-    }
-
-    fun setAiAutoTune(enabled: Boolean) {
-        _uiState.update { SoundModeReducer.setAiAutoTune(it, enabled) }
-        val updated = _uiState.value
-        syncAiAdaptationLoop(enabled = updated.soundMode == SoundMode.AI_ADAPTIVE)
         persistSoundStateDebounced(immediate = true)
     }
 
@@ -234,8 +204,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         if (current.soundMode != SoundMode.AI_ADAPTIVE) return
         val nextGenre = current.activeAiGenre.next()
         _uiState.update { SoundModeReducer.applyAiGenre(it, nextGenre) }
-        // Reset the auto-cycle timer cleanly so user taps never clash with background ticks
-        syncAiAdaptationLoop(enabled = true)
         persistSoundStateDebounced(immediate = true)
     }
 

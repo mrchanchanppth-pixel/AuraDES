@@ -107,5 +107,13 @@ class AppModelsAndStringsTest {
             assertTrue(km.micModeLabel(mode).isNotBlank())
             assertTrue(km.micModeDescription(mode).isNotBlank())
         }
+
+        assertEquals("AI Adaptive Active • Auto-tuning EQ by genre", en.aiAdaptiveBannerText)
+        assertEquals(
+            "Simulate Genre: Phonk / VannDa (Tap to test)",
+            en.simulateGenreTemplate.format(AiGenreProfile.PHONK_VANNDA.label)
+        )
+        assertTrue(km.aiAdaptiveBannerText.isNotBlank())
+        assertTrue(km.simulateGenreTemplate.format(AiGenreProfile.PHONK_VANNDA.label).contains("Phonk / VannDa"))
     }
 }

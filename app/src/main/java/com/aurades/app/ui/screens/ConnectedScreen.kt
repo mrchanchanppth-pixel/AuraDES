@@ -2,17 +2,29 @@ package com.aurades.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SettingsVoice
@@ -53,8 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
@@ -79,7 +95,6 @@ fun ConnectedScreen(
     onBackToDevices: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelectSoundMode: (SoundMode) -> Unit,
-    onToggleAiAutoTune: (Boolean) -> Unit,
     onCycleAiGenre: () -> Unit,
     onOpenSubBass: () -> Unit,
     onOpenSurround: () -> Unit,
@@ -178,8 +193,8 @@ fun ConnectedScreen(
                 )
             }
 
-            // Dedicated AI Auto-Tune Card — visible ONLY when AI Adaptive is active;
-            // smoothly hidden in Natural / 3D Spatial for uninterrupted manual control
+            // Sleek Apple-Style AI Adaptive Active Banner (no redundant ON/OFF toggle) —
+            // shown ONLY when AI Adaptive is selected; hidden in Natural / 3D Spatial
             AnimatedVisibility(
                 visible = isAiAdaptive,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
@@ -187,97 +202,20 @@ fun ConnectedScreen(
                 exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
                     shrinkVertically(spring(stiffness = Spring.StiffnessMedium))
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp)
-                ) {
-                    IosGroupedCard(cornerRadius = 16.dp) {
-                        IosSettingsRow(
-                            title = strings.aiAutoTuneTitle,
-                            subtitle = strings.aiAutoTuneSubtitle,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            },
-                            trailingContent = {
-                                IosToggleSwitch(
-                                    checked = uiState.aiAutoTune,
-                                    onCheckedChange = onToggleAiAutoTune,
-                                    checkedTrackColor = IosColors.IosGreen
-                                )
-                            },
-                            onClick = { onToggleAiAutoTune(!uiState.aiAutoTune) }
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 56.dp, end = 16.dp, bottom = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = palette.accent.copy(alpha = 0.16f),
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    palette.accent.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onCycleAiGenre)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(
-                                        horizontal = 12.dp,
-                                        vertical = 6.dp
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    AnimatedContent(
-                                        targetState = uiState.activeAiGenre.label,
-                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                        label = "aiGenreBadge"
-                                    ) { genreLabel ->
-                                        Text(
-                                            text = "${strings.aiActivePrefix} $genreLabel",
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = palette.accent
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "• ${strings.aiTapToCycleHint}",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontSize = 11.5.sp
-                                        ),
-                                        color = palette.textSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                AiAdaptiveStatusBanner(
+                    bannerText = strings.aiAdaptiveBannerText,
+                    genreLabel = uiState.activeAiGenre.label,
+                    simulateGenreTemplate = strings.simulateGenreTemplate,
+                    accentColor = palette.accent,
+                    onSimulateNextGenre = onCycleAiGenre,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
             // Grouped Card: SOUND & TUNING (minimalist labels, zero percentage brackets,
-            // manual sound rows locked/dimmed while AI Adaptive is active)
+            // manual sound rows locked/dimmed while smoothly animating in AI Adaptive mode)
             Column(modifier = Modifier.fillMaxWidth()) {
                 IosSectionHeader(text = strings.soundAndTuningHeader)
 
@@ -525,5 +463,187 @@ fun ConnectedScreen(
                 }
             }
         )
+    }
+}
+
+/**
+ * Sleek Apple-style active status banner for AI Adaptive mode (no redundant toggle switch),
+ * paired with an interactive Simulate Genre pill to preview locked row animations.
+ */
+@Composable
+private fun AiAdaptiveStatusBanner(
+    bannerText: String,
+    genreLabel: String,
+    simulateGenreTemplate: String,
+    accentColor: Color,
+    onSimulateNextGenre: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "aiLivePulse")
+    val dotScale by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "aiDotScale"
+    )
+    val haloAlpha by pulseTransition.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "aiHaloAlpha"
+    )
+
+    val pillInteraction = remember { MutableInteractionSource() }
+    val isPillPressed by pillInteraction.collectIsPressedAsState()
+    val pillScale by animateFloatAsState(
+        targetValue = if (isPillPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "simulatePillScale"
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = IosColors.CardSurface,
+        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.30f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.11f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            // Active status banner row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Pulsing live green status dot
+                Box(
+                    modifier = Modifier.size(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .scale(dotScale)
+                            .clip(CircleShape)
+                            .background(IosColors.IosGreen.copy(alpha = haloAlpha))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(IosColors.IosGreen)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = bannerText,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Interactive "Simulate Genre: Phonk / VannDa (Tap to test)" pill
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .scale(pillScale)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = pillInteraction,
+                        indication = null,
+                        onClick = onSimulateNextGenre
+                    ),
+                shape = CircleShape,
+                color = accentColor.copy(alpha = 0.15f),
+                border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.42f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = genreLabel,
+                            transitionSpec = {
+                                (slideInVertically(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                ) { h -> h / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    ) { h -> -h / 2 } + fadeOut())
+                            },
+                            label = "simulateGenrePillText"
+                        ) { activeGenre ->
+                            Text(
+                                text = simulateGenreTemplate.format(activeGenre),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Icon(
+                        imageVector = Icons.Rounded.Autorenew,
+                        contentDescription = null,
+                        tint = accentColor.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }

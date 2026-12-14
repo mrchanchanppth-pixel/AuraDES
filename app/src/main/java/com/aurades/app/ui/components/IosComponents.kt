@@ -8,6 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -308,7 +310,14 @@ fun IosSettingsRow(
                 if (animateValueChanges) {
                     AnimatedContent(
                         targetState = valueText,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        transitionSpec = {
+                            (slideInVertically(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) { height -> height / 2 } + fadeIn()) togetherWith
+                                (slideOutVertically(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                ) { height -> -height / 2 } + fadeOut())
+                        },
                         label = "rowValueCrossfade"
                     ) { animatedVal ->
                         Text(
