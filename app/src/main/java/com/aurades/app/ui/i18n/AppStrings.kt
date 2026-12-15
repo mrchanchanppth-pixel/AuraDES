@@ -17,86 +17,21 @@ import com.aurades.app.data.VocalPreset
 import kotlin.math.abs
 
 @Immutable
-data class BrowserUiStrings(
-    // Connected Device Overview
-    val connectedDeviceOverviewHeader: String,
+data class OverviewSettingsStrings(
+    // Borderless Device Overview
     val openSoundControlsButton: String,
     val scanAndSwitchBluetoothLabel: String,
 
-    // Floating Tab Switcher & Minimalist GeckoView Browser
-    val tabBrowserLabel: String,
-    val browserSearchPlaceholder: String,
-    val browserQuickYouTube: String,
-    val browserQuickTikTok: String,
-    val browserQuickMovies: String,
-    val browserQuickGoogle: String,
-    val browserBookmarksHeader: String,
-    val browserAddSiteButton: String,
-    val browserAddSiteDialogTitle: String,
-    val browserSiteNamePlaceholder: String,
-    val browserSiteUrlPlaceholder: String,
-
-    // Three-Dot Menu (⋮)
-    val browserMenuDesktopSite: String,
-    val browserMenuHistory: String,
-    val browserMenuDownloads: String,
-    val browserMenuExtensions: String,
-    val browserMenuDevTools: String,
-    val browserMenuAddBookmark: String,
-    val browserMenuHome: String,
-    val browserMenuClearCache: String,
-
-    // History Overlay, Downloads, Kiwi Extensions Manager & Eruda DevTools
-    val browserHistoryTitle: String,
-    val browserHistorySearchPlaceholder: String,
-    val browserHistoryClearAction: String,
-    val browserHistoryClearConfirmTitle: String,
-    val browserHistoryClearConfirmMessage: String,
-    val browserHistoryEmptyLabel: String,
-    val browserDownloadStartedLabel: String,
-    val browserBookmarkSavedLabel: String,
-    val browserCacheClearedLabel: String,
-    val extensionsTitle: String,
-    val extensionsDevModeLabel: String,
-    val extensionsAddXpiZipButton: String,
-    val extensionsLoadUnpackedButton: String,
-    val extensionsUpdateButton: String,
-    val extensionsUpdatingStatus: String,
-    val extensionsUpdatedTemplate: String,
-    val extensionsOptionsButton: String,
-    val extensionsRemoveButton: String,
-    val extensionsActiveBadge: String,
-    val extensionsDisabledBadge: String,
-    val extensionsEmptyLabel: String,
-    val extensionsInstalledTemplate: String,
-    val extensionsInstallFailedLabel: String,
-    val extensionsUnpackedFailedLabel: String,
-    val extensionsRemovedLabel: String,
-    val extensionsRemoveConfirmTitle: String,
-    val extensionsRemoveConfirmMessage: String,
-    val devToolsInspectBadge: String,
-    val devToolsEnabledToast: String,
-    val devToolsDisabledToast: String,
-
-    // Upgraded App Settings sections
+    // Headphone-Only App Settings sections
     val deviceConnectivityHeader: String,
     val universalBluetoothLabel: String,
     val universalBluetoothSubtitle: String,
-    val inAppBrowserHeader: String,
-    val browserBgAudioLabel: String,
-    val browserBgAudioSubtitle: String,
-    val browserDesktopDefaultLabel: String,
-    val browserDesktopDefaultSubtitle: String,
-    val clearBrowserDataLabel: String,
-    val clearBrowserDataConfirmTitle: String,
-    val clearBrowserDataConfirmMessage: String,
-    val clearBrowserDataAction: String,
-    val browserDataClearedStatus: String,
     val batteryAndServiceHeader: String,
     val batteryUnrestrictedGuardLabel: String,
     val batteryUnrestrictedAllowedValue: String,
     val batteryUnrestrictedConfigureValue: String,
-    val audioEngineAndSystemHeader: String
+    val keepBackgroundServiceLabel: String,
+    val audioAndDiagnosticsHeader: String
 )
 
 @Immutable
@@ -350,8 +285,8 @@ data class AppStrings(
     val exitPreviewButton: String,
     val previewCompletedHint: String,
 
-    // Nested browser, device overview & upgraded settings copy (keeps AppStrings below JVM 255-arg limit)
-    val browser: BrowserUiStrings
+    // Nested Device Overview & Headphone App Settings copy (keeps AppStrings below JVM 255-arg limit)
+    val overviewSettings: OverviewSettingsStrings
 ) {
     fun soundModeLabel(mode: SoundMode): String = when (mode) {
         SoundMode.NATURAL -> soundModeNatural
@@ -493,158 +428,34 @@ data class AppStrings(
     fun vocalValueLabel(percent: Int): String = vocalPresetLabel(VocalPreset.fromPercent(percent))
 }
 
-val EnglishBrowserStrings = BrowserUiStrings(
-    connectedDeviceOverviewHeader = "CONNECTED DEVICE",
+val EnglishOverviewSettingsStrings = OverviewSettingsStrings(
     openSoundControlsButton = "Open Sound Controls",
     scanAndSwitchBluetoothLabel = "Bluetooth Devices",
-
-    tabBrowserLabel = "Browser",
-    browserSearchPlaceholder = "Search Google or type URL",
-    browserQuickYouTube = "YouTube",
-    browserQuickTikTok = "TikTok",
-    browserQuickMovies = "Movies",
-    browserQuickGoogle = "Google",
-    browserBookmarksHeader = "BOOKMARKS",
-    browserAddSiteButton = "Add Site",
-    browserAddSiteDialogTitle = "Add Bookmark",
-    browserSiteNamePlaceholder = "Site name (e.g. Twitch)",
-    browserSiteUrlPlaceholder = "https://example.com",
-
-    browserMenuDesktopSite = "Desktop Site",
-    browserMenuHistory = "History",
-    browserMenuDownloads = "Downloads",
-    browserMenuExtensions = "Extensions",
-    browserMenuDevTools = "Developer Tools (Inspect)",
-    browserMenuAddBookmark = "Add to Bookmarks",
-    browserMenuHome = "Home",
-    browserMenuClearCache = "Clear Page Cache",
-
-    browserHistoryTitle = "History",
-    browserHistorySearchPlaceholder = "Search history",
-    browserHistoryClearAction = "Clear History",
-    browserHistoryClearConfirmTitle = "Clear Browsing History?",
-    browserHistoryClearConfirmMessage = "Remove all locally saved browsing history entries.",
-    browserHistoryEmptyLabel = "No browsing history yet",
-    browserDownloadStartedLabel = "Download started",
-    browserBookmarkSavedLabel = "Added to Bookmarks",
-    browserCacheClearedLabel = "Page cache cleared",
-    extensionsTitle = "Extensions",
-    extensionsDevModeLabel = "Developer mode",
-    extensionsAddXpiZipButton = "+ (from .xpi / .zip)",
-    extensionsLoadUnpackedButton = "Load unpacked",
-    extensionsUpdateButton = "Update",
-    extensionsUpdatingStatus = "Checking for extension updates...",
-    extensionsUpdatedTemplate = "Checked %d • Updated %d",
-    extensionsOptionsButton = "Options",
-    extensionsRemoveButton = "Remove",
-    extensionsActiveBadge = "Active",
-    extensionsDisabledBadge = "Off",
-    extensionsEmptyLabel = "No extensions installed yet",
-    extensionsInstalledTemplate = "Installed %s ✓",
-    extensionsInstallFailedLabel = "Unable to install extension package",
-    extensionsUnpackedFailedLabel = "Folder must contain a valid manifest.json",
-    extensionsRemovedLabel = "Extension removed",
-    extensionsRemoveConfirmTitle = "Remove Extension?",
-    extensionsRemoveConfirmMessage = "This will uninstall the extension from AuraPod Browser.",
-    devToolsInspectBadge = "Inspect",
-    devToolsEnabledToast = "Developer Tools active",
-    devToolsDisabledToast = "Developer Tools closed",
 
     deviceConnectivityHeader = "DEVICE CONNECTIVITY",
     universalBluetoothLabel = "Universal Bluetooth Devices",
     universalBluetoothSubtitle = "Detect & control any connected Bluetooth headphones or earbuds",
-    inAppBrowserHeader = "IN-APP BROWSER",
-    browserBgAudioLabel = "Browser Background Audio",
-    browserBgAudioSubtitle = "Keep YouTube & web audio playing when screen is locked",
-    browserDesktopDefaultLabel = "Desktop Mode Default",
-    browserDesktopDefaultSubtitle = "Open websites in full PC Desktop view by default",
-    clearBrowserDataLabel = "Clear Browser Cache & Cookies",
-    clearBrowserDataConfirmTitle = "Clear Browser Data?",
-    clearBrowserDataConfirmMessage = "This removes cached web files, site storage, and saved logins inside the In-App Browser.",
-    clearBrowserDataAction = "Clear Data",
-    browserDataClearedStatus = "Cleared ✓",
-    batteryAndServiceHeader = "BATTERY & BACKGROUND SERVICE",
+    batteryAndServiceHeader = "BATTERY & BACKGROUND GUARD",
     batteryUnrestrictedGuardLabel = "Battery Unrestricted Guard",
     batteryUnrestrictedAllowedValue = "Unrestricted ✓",
     batteryUnrestrictedConfigureValue = "Configure",
-    audioEngineAndSystemHeader = "AUDIO ENGINE & SYSTEM"
+    keepBackgroundServiceLabel = "Keep Background Service Active",
+    audioAndDiagnosticsHeader = "AUDIO & DIAGNOSTICS"
 )
 
-val KhmerBrowserStrings = BrowserUiStrings(
-    connectedDeviceOverviewHeader = "ឧបករណ៍ដែលបានភ្ជាប់",
+val KhmerOverviewSettingsStrings = OverviewSettingsStrings(
     openSoundControlsButton = "បើកការគ្រប់គ្រងសំឡេង",
     scanAndSwitchBluetoothLabel = "ឧបករណ៍ Bluetooth",
-
-    tabBrowserLabel = "កម្មវិធីរុករក",
-    browserSearchPlaceholder = "ស្វែងរក Google ឬវាយអាសយដ្ឋាន URL",
-    browserQuickYouTube = "YouTube",
-    browserQuickTikTok = "TikTok",
-    browserQuickMovies = "ភាពយន្ត",
-    browserQuickGoogle = "Google",
-    browserBookmarksHeader = "គេហទំព័រចូលចិត្ត",
-    browserAddSiteButton = "បន្ថែមគេហទំព័រ",
-    browserAddSiteDialogTitle = "បន្ថែមគេហទំព័រចូលចិត្ត",
-    browserSiteNamePlaceholder = "ឈ្មោះគេហទំព័រ",
-    browserSiteUrlPlaceholder = "https://example.com",
-
-    browserMenuDesktopSite = "គេហទំព័រកុំព្យូទ័រ",
-    browserMenuHistory = "ប្រវត្តិរុករក",
-    browserMenuDownloads = "ការទាញយក",
-    browserMenuExtensions = "កម្មវិធីបន្ថែម (Extensions)",
-    browserMenuDevTools = "Developer Tools (Inspect)",
-    browserMenuAddBookmark = "រក្សាទុកគេហទំព័រ",
-    browserMenuHome = "ទំព័រដើម",
-    browserMenuClearCache = "សម្អាតឃ្លាំងសម្ងាត់ទំព័រ",
-
-    browserHistoryTitle = "ប្រវត្តិរុករក",
-    browserHistorySearchPlaceholder = "ស្វែងរកប្រវត្តិ",
-    browserHistoryClearAction = "សម្អាតប្រវត្តិ",
-    browserHistoryClearConfirmTitle = "សម្អាតប្រវត្តិរុករកមែនទេ?",
-    browserHistoryClearConfirmMessage = "លុបប្រវត្តិគេហទំព័រទាំងអស់ដែលបានរក្សាទុក។",
-    browserHistoryEmptyLabel = "មិនទាន់មានប្រវត្តិរុករកទេ",
-    browserDownloadStartedLabel = "បានចាប់ផ្តើមទាញយក",
-    browserBookmarkSavedLabel = "បានរក្សាទុកគេហទំព័រ",
-    browserCacheClearedLabel = "បានសម្អាតឃ្លាំងសម្ងាត់ទំព័រ",
-    extensionsTitle = "Extensions",
-    extensionsDevModeLabel = "Developer mode",
-    extensionsAddXpiZipButton = "+ (ពី .xpi / .zip)",
-    extensionsLoadUnpackedButton = "Load unpacked",
-    extensionsUpdateButton = "អាប់ដេត",
-    extensionsUpdatingStatus = "កំពុងពិនិត្យការអាប់ដេត...",
-    extensionsUpdatedTemplate = "បានពិនិត្យ %d • អាប់ដេត %d",
-    extensionsOptionsButton = "ការកំណត់",
-    extensionsRemoveButton = "លុបចេញ",
-    extensionsActiveBadge = "សកម្ម",
-    extensionsDisabledBadge = "បិទ",
-    extensionsEmptyLabel = "មិនទាន់មាន Extension ដំឡើងទេ",
-    extensionsInstalledTemplate = "បានដំឡើង %s ✓",
-    extensionsInstallFailedLabel = "មិនអាចដំឡើងឯកសារ Extension បានទេ",
-    extensionsUnpackedFailedLabel = "ថតត្រូវតែមានឯកសារ manifest.json ត្រឹមត្រូវ",
-    extensionsRemovedLabel = "បានលុប Extension ចេញ",
-    extensionsRemoveConfirmTitle = "លុប Extension មែនទេ?",
-    extensionsRemoveConfirmMessage = "សកម្មភាពនេះនឹងលុប Extension ចេញពី AuraPod Browser។",
-    devToolsInspectBadge = "Inspect",
-    devToolsEnabledToast = "បានបើក Developer Tools",
-    devToolsDisabledToast = "បានបិទ Developer Tools",
 
     deviceConnectivityHeader = "ការតភ្ជាប់ឧបករណ៍",
     universalBluetoothLabel = "ឧបករណ៍ Bluetooth ទូទៅ",
     universalBluetoothSubtitle = "ស្វែងរក និងគ្រប់គ្រងកាស Bluetooth ណាមួយដែលបានភ្ជាប់",
-    inAppBrowserHeader = "កម្មវិធីរុករកក្នុងកម្មវិធី",
-    browserBgAudioLabel = "សំឡេងផ្ទៃក្រោយកម្មវិធីរុករក",
-    browserBgAudioSubtitle = "រក្សាសំឡេង YouTube និងគេហទំព័រឱ្យនៅតែចាក់ពេលបិទអេក្រង់",
-    browserDesktopDefaultLabel = "របៀបកុំព្យូទ័រតាមលំនាំដើម",
-    browserDesktopDefaultSubtitle = "បើកគេហទំព័រក្នុងទម្រង់កុំព្យូទ័រដោយស្វ័យប្រវត្តិ",
-    clearBrowserDataLabel = "សម្អាតឃ្លាំងសម្ងាត់ និង Cookies",
-    clearBrowserDataConfirmTitle = "សម្អាតទិន្នន័យកម្មវិធីរុករក?",
-    clearBrowserDataConfirmMessage = "សកម្មភាពនេះនឹងលុបឃ្លាំងសម្ងាត់ ទិន្នន័យគេហទំព័រ និងការចូលគណនីដែលបានរក្សាទុក។",
-    clearBrowserDataAction = "សម្អាតទិន្នន័យ",
-    browserDataClearedStatus = "បានសម្អាត ✓",
-    batteryAndServiceHeader = "ថ្ម និងសេវាកម្មផ្ទៃក្រោយ",
+    batteryAndServiceHeader = "ថ្ម និងការការពារផ្ទៃក្រោយ",
     batteryUnrestrictedGuardLabel = "ការពារថ្មគ្មានដែនកំណត់",
     batteryUnrestrictedAllowedValue = "គ្មានដែនកំណត់ ✓",
     batteryUnrestrictedConfigureValue = "កំណត់រចនាសម្ព័ន្ធ",
-    audioEngineAndSystemHeader = "ម៉ាស៊ីនសំឡេង និងប្រព័ន្ធ"
+    keepBackgroundServiceLabel = "រក្សាសេវាកម្មផ្ទៃក្រោយឱ្យសកម្ម",
+    audioAndDiagnosticsHeader = "សំឡេង និងការពិនិត្យ"
 )
 
 val EnglishStrings = AppStrings(
@@ -884,7 +695,7 @@ val EnglishStrings = AppStrings(
     retryDownloadButton = "Try Again",
     exitPreviewButton = "Exit Preview",
     previewCompletedHint = "Preview download completed. No APK is installed in preview mode.",
-    browser = EnglishBrowserStrings
+    overviewSettings = EnglishOverviewSettingsStrings
 )
 
 val KhmerStrings = AppStrings(
@@ -1124,7 +935,7 @@ val KhmerStrings = AppStrings(
     retryDownloadButton = "សាកល្បងម្តងទៀត",
     exitPreviewButton = "ចាកចេញពីការសាកល្បង",
     previewCompletedHint = "ការសាកល្បងទាញយកបានបញ្ចប់។ មិនមានការដំឡេង APK ក្នុងរបៀបសាកល្បងទេ។",
-    browser = KhmerBrowserStrings
+    overviewSettings = KhmerOverviewSettingsStrings
 )
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {

@@ -84,33 +84,6 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Bundle uBlock Origin WebExtension into assets
-        run: |
-          set -euo pipefail
-          TARGET_DIR="app/src/main/assets/extensions/ublock"
-          if [ ! -f "${TARGET_DIR}/manifest.json" ]; then
-            mkdir -p "${TARGET_DIR}"
-            curl -fSL "https://github.com/gorhill/uBlock/releases/download/1.77.4/uBlock0_1.77.4.firefox.signed.xpi" -o /tmp/ublock.xpi
-            unzip -oq /tmp/ublock.xpi -d "${TARGET_DIR}"
-            rm -f /tmp/ublock.xpi
-          fi
-          test -f "${TARGET_DIR}/manifest.json"
-          echo "Bundled uBlock Origin WebExtension verified in ${TARGET_DIR}"
-
-      - name: Bundle offline Eruda DevTools into assets
-        run: |
-          set -euo pipefail
-          DEVTOOLS_DIR="app/src/main/assets/devtools"
-          EXT_DIR="app/src/main/assets/extensions/aurapod-devtools"
-          mkdir -p "${DEVTOOLS_DIR}" "${EXT_DIR}"
-          if [ ! -f "${DEVTOOLS_DIR}/eruda.js" ]; then
-            curl -fSL "https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.js" -o "${DEVTOOLS_DIR}/eruda.js"
-          fi
-          cp "${DEVTOOLS_DIR}/eruda.js" "${EXT_DIR}/eruda.js"
-          test -s "${DEVTOOLS_DIR}/eruda.js"
-          test -s "${EXT_DIR}/eruda.js"
-          ls -lh "${DEVTOOLS_DIR}/eruda.js"
-
       - name: Run unit tests
         run: |
           set -o pipefail
@@ -180,11 +153,11 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "• Modernized for Android 12-15 exclusively (API 31-35, compact arm64-v8a build)"
-            echo "• Upgraded GeckoView Browser for smooth 60-120fps hardware-accelerated scrolling, real official website logos, and cached site favicons"
-            echo "• Added full Kiwi Browser-style Extensions Manager (uBlock Origin dashboard, Developer mode, +.xpi/.zip, Load unpacked, Update)"
-            echo "• Added desktop-style offline Developer Tools (Inspect) panel with Console, Network, Elements, and Storage tabs"
-            echo "• Preserved Real-Time AI Smart Audio DSP, Smart Distance Auto-Switch Mic, and OLED Frosted Glassmorphism UI"
+            echo "• Ultra-lightweight native headphone release (Android 12-15 arm64-v8a) with In-App Browser cleanly removed"
+            echo "• New interactive 3D wireless charging case & dual-earbud animations with fluid 60-120fps spring physics and touch/drag response"
+            echo "• Choreographed case-opening entrance animation with cyan/violet ambient aura and borderless OLED Device Overview"
+            echo "• Silky iOS horizontal slide+fade transitions between Device Overview and Sound Controls, wider earbud spacing, and instant Forget This Device flow"
+            echo "• Restored clean headphone-only App Settings while preserving 100% of Real-Time AI Smart Audio DSP & Smart Distance Mic"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then

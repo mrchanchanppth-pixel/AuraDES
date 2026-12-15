@@ -25,18 +25,16 @@ import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SmartDistanceMicController
 import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
-import com.aurades.app.browser.GeckoBrowserManager
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
-import com.aurades.app.data.BrowserBookmark
-import com.aurades.app.data.BrowserBookmarkCodec
-import com.aurades.app.data.BrowserHistoryCodec
 import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.FocusSoundOption
+import com.aurades.app.data.MainNavigationPolicy
 import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
+import com.aurades.app.data.PersistedPrefs
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.SmartMicRoutingMode
@@ -84,9 +82,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     val diagnosticsSnapshot: StateFlow<AudioDiagnosticsSnapshot> = _diagnosticsSnapshot.asStateFlow()
     val diagnosticsLogs: StateFlow<List<DiagnosticLogEntry>> = AuraDiagnosticsLog.entries
 
-    private val _browserClearCacheToken = MutableStateFlow(0)
-    val browserClearCacheToken: StateFlow<Int> = _browserClearCacheToken.asStateFlow()
-
     private var downloadJob: Job? = null
     private var statusClearJob: Job? = null
     private var tuningPersistJob: Job? = null
@@ -97,6 +92,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private var speakerCleanJob: Job? = null
     private var manualCheckProgressJob: Job? = null
     private var lastRealBtConnected: Boolean = false
+    @Volatile
+    private var forgottenWhileConnected: Boolean = false
 
     init {
         bluetoothMonitor.startMonitoring()
@@ -111,7 +108,15 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private fun observeBluetoothState() {
         viewModelScope.launch {
             bluetoothMonitor.state.collect { bt ->
-                val targetConnected = bt.isBluetoothEnabled && bt.isTargetAuraConnected
+                val rawTargetConnected = bt.isBluetoothEnabled && bt.isTargetAuraConnected
+                forgottenWhileConnected = MainNavigationPolicy.nextForgottenSuppression(
+                    rawConnected = rawTargetConnected,
+                    currentForgotten = forgottenWhileConnected
+                )
+                val targetConnected = MainNavigationPolicy.resolveEffectiveConnection(
+                    rawConnected = rawTargetConnected,
+                    forgottenWhileConnected = forgottenWhileConnected
+                )
                 val becameConnected = !lastRealBtConnected && targetConnected
                 val becameDisconnected = lastRealBtConnected && !targetConnected
                 lastRealBtConnected = targetConnected
@@ -243,7 +248,15 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val btSnap = bluetoothMonitor.state.value
-            val targetConnected = btSnap.isBluetoothEnabled && btSnap.isTargetAuraConnected
+            val rawConnected = btSnap.isBluetoothEnabled && btSnap.isTargetAuraConnected
+            forgottenWhileConnected = MainNavigationPolicy.nextForgottenSuppression(
+                rawConnected = rawConnected,
+                currentForgotten = forgottenWhileConnected
+            )
+            val targetConnected = MainNavigationPolicy.resolveEffectiveConnection(
+                rawConnected = rawConnected,
+                forgottenWhileConnected = forgottenWhileConnected
+            )
             lastRealBtConnected = targetConnected
             val hydratedName = if (targetConnected && !btSnap.connectedDeviceName.isNullOrBlank()) {
                 btSnap.connectedDeviceName
@@ -292,11 +305,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     universalBluetoothEnabled = prefs.universalBluetoothEnabled,
                     forceAacHd = prefs.forceAacHd,
                     backgroundService = prefs.backgroundService,
-                    browserBackgroundAudio = prefs.browserBackgroundAudio,
-                    browserDesktopDefault = prefs.browserDesktopDefault,
-                    browserBookmarks = prefs.browserBookmarks,
-                    browserHistory = prefs.browserHistory,
-                    browserDeveloperMode = prefs.browserDeveloperMode,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
                     focusSound = if (focusRunning) focusSvcState.sound else prefs.focusSound,
@@ -315,7 +323,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             )
             microphoneBoostEngine.updateConfig(prefs.micBoostMode, prefs.micGain)
             val appCtx = getApplication<Application>().applicationContext
-            GeckoBrowserManager.setDeveloperModeEnabled(appCtx, prefs.browserDeveloperMode)
             auraAudioEngine.setDumpDiscoveryEnabled(
                 DumpSessionDiscoverer.isDumpPermissionGranted(appCtx)
             )
@@ -400,10 +407,18 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     // --- Screen 2 / 3: Real Bluetooth Device Management ---
 
     fun forgetDevice(onForgotten: () -> Unit) {
+        // Suppress stale OS-connected snapshots until Android finishes dropping the ACL/bond
+        // so the UI transitions directly to "No Headphones Connected" with zero bounce-back.
+        forgottenWhileConnected = true
+        lastRealBtConnected = false
         cancelUtilityTimers()
-        bluetoothMonitor.forgetCurrentDevice(getApplication<Application>().applicationContext)
+        val appCtx = getApplication<Application>().applicationContext
+        auraAudioEngine.setDspProcessingEnabled(false)
+        smartDistanceMicController.stop()
+        AuraAudioService.stop(appCtx)
         _uiState.update {
             it.copy(
+                deviceName = PersistedPrefs.DEFAULT_DEVICE_NAME,
                 isConnected = false,
                 isRealBluetoothConnected = false,
                 isConnecting = false,
@@ -412,13 +427,22 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         onForgotten()
+        bluetoothMonitor.forgetCurrentDevice(appCtx)
     }
 
     fun onRuntimePermissionsUpdated() {
         bluetoothMonitor.onPermissionStatusChanged()
         val snap = _uiState.value
         val appCtx = getApplication<Application>().applicationContext
-        val connected = bluetoothMonitor.isTargetAuraConnectedNow()
+        val rawConnected = bluetoothMonitor.isTargetAuraConnectedNow()
+        forgottenWhileConnected = MainNavigationPolicy.nextForgottenSuppression(
+            rawConnected = rawConnected,
+            currentForgotten = forgottenWhileConnected
+        )
+        val connected = MainNavigationPolicy.resolveEffectiveConnection(
+            rawConnected = rawConnected,
+            forgottenWhileConnected = forgottenWhileConnected
+        )
         auraAudioEngine.setDumpDiscoveryEnabled(DumpSessionDiscoverer.isDumpPermissionGranted(appCtx))
         auraAudioEngine.setDspProcessingEnabled(connected)
         if (snap.isLoaded && snap.backgroundService && connected && !AuraAudioService.isRunning) {
@@ -880,78 +904,6 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- In-App Browser Preferences & Bookmarks ---
-
-    fun setBrowserBackgroundAudio(enabled: Boolean) {
-        _uiState.update { it.copy(browserBackgroundAudio = enabled) }
-        viewModelScope.launch { repository.setBrowserBackgroundAudio(enabled) }
-    }
-
-    fun setBrowserDesktopDefault(enabled: Boolean) {
-        _uiState.update { it.copy(browserDesktopDefault = enabled) }
-        viewModelScope.launch { repository.setBrowserDesktopDefault(enabled) }
-    }
-
-    fun addBrowserBookmark(title: String, rawUrl: String) {
-        val normalizedUrl = BrowserBookmarkCodec.normalizeInputToUrl(rawUrl)
-        val cleanTitle = title.trim().ifEmpty { normalizedUrl }
-        val current = _uiState.value.browserBookmarks
-        if (current.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
-            return
-        }
-        val updated = current + BrowserBookmark(
-            id = UUID.randomUUID().toString(),
-            title = cleanTitle.take(36),
-            url = normalizedUrl
-        )
-        _uiState.update { it.copy(browserBookmarks = updated) }
-        viewModelScope.launch { repository.saveBrowserBookmarks(updated) }
-    }
-
-    fun removeBrowserBookmark(id: String) {
-        val updated = _uiState.value.browserBookmarks.filterNot { it.id == id }
-        _uiState.update { it.copy(browserBookmarks = updated) }
-        viewModelScope.launch { repository.saveBrowserBookmarks(updated) }
-    }
-
-    fun recordBrowserHistory(title: String?, url: String) {
-        val current = _uiState.value.browserHistory
-        val updated = BrowserHistoryCodec.recordVisit(
-            existing = current,
-            title = title,
-            url = url,
-            timestampMs = System.currentTimeMillis()
-        )
-        if (updated == current) return
-        _uiState.update { it.copy(browserHistory = updated) }
-        viewModelScope.launch { repository.saveBrowserHistory(updated) }
-    }
-
-    fun removeBrowserHistoryEntry(id: String) {
-        val updated = _uiState.value.browserHistory.filterNot { it.id == id }
-        _uiState.update { it.copy(browserHistory = updated) }
-        viewModelScope.launch { repository.saveBrowserHistory(updated) }
-    }
-
-    fun clearBrowserHistory() {
-        _uiState.update { it.copy(browserHistory = emptyList()) }
-        viewModelScope.launch { repository.saveBrowserHistory(emptyList()) }
-    }
-
-    fun setBrowserDeveloperMode(enabled: Boolean) {
-        _uiState.update { it.copy(browserDeveloperMode = enabled) }
-        GeckoBrowserManager.setDeveloperModeEnabled(
-            getApplication<Application>().applicationContext,
-            enabled
-        )
-        viewModelScope.launch { repository.setBrowserDeveloperMode(enabled) }
-    }
-
-    fun clearBrowserCacheAndCookies() {
-        GeckoBrowserManager.clearCacheAndCookies()
-        _browserClearCacheToken.value = _browserClearCacheToken.value + 1
-    }
-
     // --- Screen 4: App Settings & Language ---
 
     fun setAccentColor(option: AccentColorOption) {
@@ -1307,7 +1259,15 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         val snap = _uiState.value
         val appCtx = getApplication<Application>().applicationContext
         if (snap.isLoaded) {
-            val connected = bluetoothMonitor.isTargetAuraConnectedNow()
+            val rawConnected = bluetoothMonitor.isTargetAuraConnectedNow()
+            forgottenWhileConnected = MainNavigationPolicy.nextForgottenSuppression(
+                rawConnected = rawConnected,
+                currentForgotten = forgottenWhileConnected
+            )
+            val connected = MainNavigationPolicy.resolveEffectiveConnection(
+                rawConnected = rawConnected,
+                forgottenWhileConnected = forgottenWhileConnected
+            )
             auraAudioEngine.setDspProcessingEnabled(connected)
             if (connected) {
                 auraAudioEngine.verifyAndHealActiveSessions()

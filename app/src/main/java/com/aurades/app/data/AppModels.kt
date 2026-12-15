@@ -346,177 +346,23 @@ enum class FocusSoundOption(val id: String) {
     }
 }
 
-enum class MainTab {
-    AURAPOD,
-    BROWSER
-}
-
-data class BrowserBookmark(
-    val id: String,
-    val title: String,
-    val url: String
-)
-
-data class BrowserHistoryEntry(
-    val id: String,
-    val title: String,
-    val url: String,
-    val visitedAtMs: Long
-)
-
 /**
- * Pure, R8-safe JSON codec and visit recorder for locally persisted browsing history.
- */
-object BrowserHistoryCodec {
-    const val MAX_HISTORY_ENTRIES = 200
-
-    fun encode(entries: List<BrowserHistoryEntry>): String {
-        val arr = org.json.JSONArray()
-        for (item in entries.take(MAX_HISTORY_ENTRIES)) {
-            val obj = org.json.JSONObject()
-            obj.put("id", item.id)
-            obj.put("title", item.title)
-            obj.put("url", item.url)
-            obj.put("visitedAtMs", item.visitedAtMs)
-            arr.put(obj)
-        }
-        return arr.toString()
-    }
-
-    fun decode(rawJson: String?): List<BrowserHistoryEntry> {
-        if (rawJson.isNullOrBlank()) return emptyList()
-        return try {
-            val arr = org.json.JSONArray(rawJson)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val title = obj.optString("title").trim()
-                    val url = obj.optString("url").trim()
-                    val visitedAt = obj.optLong("visitedAtMs", 0L)
-                    if (id.isNotEmpty() && url.isNotEmpty() && visitedAt > 0L) {
-                        add(
-                            BrowserHistoryEntry(
-                                id = id,
-                                title = title.ifEmpty { extractHostLabel(url) },
-                                url = url,
-                                visitedAtMs = visitedAt
-                            )
-                        )
-                    }
-                }
-            }.take(MAX_HISTORY_ENTRIES)
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    fun recordVisit(
-        existing: List<BrowserHistoryEntry>,
-        title: String?,
-        url: String,
-        timestampMs: Long,
-        idGenerator: () -> String = { java.util.UUID.randomUUID().toString() }
-    ): List<BrowserHistoryEntry> {
-        val trimmedUrl = url.trim()
-        val lower = trimmedUrl.lowercase()
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            return existing
-        }
-        val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() && it != "about:blank" }
-            ?: extractHostLabel(trimmedUrl)
-
-        val head = existing.firstOrNull()
-        if (head != null && head.url.equals(trimmedUrl, ignoreCase = true)) {
-            val updatedHead = head.copy(
-                title = cleanTitle.take(80),
-                visitedAtMs = timestampMs
-            )
-            return listOf(updatedHead) + existing.drop(1)
-        }
-
-        val entry = BrowserHistoryEntry(
-            id = idGenerator(),
-            title = cleanTitle.take(80),
-            url = trimmedUrl,
-            visitedAtMs = timestampMs
-        )
-        return (listOf(entry) + existing).take(MAX_HISTORY_ENTRIES)
-    }
-
-    fun extractHostLabel(url: String): String {
-        return try {
-            val host = java.net.URI(url).host?.lowercase()?.trimEnd('.')
-            host?.removePrefix("www.")?.removePrefix("m.")?.takeIf { it.isNotBlank() } ?: "Website"
-        } catch (_: Exception) {
-            "Website"
-        }
-    }
-
-    fun formatTimestamp(timestampMs: Long): String {
-        val formatter = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
-        return formatter.format(java.util.Date(timestampMs))
-    }
-}
-
-/**
- * Pure, R8-safe JSON codec for persisting user-added In-App Browser bookmarks in DataStore.
- */
-object BrowserBookmarkCodec {
-    fun encode(bookmarks: List<BrowserBookmark>): String {
-        val arr = org.json.JSONArray()
-        for (item in bookmarks) {
-            val obj = org.json.JSONObject()
-            obj.put("id", item.id)
-            obj.put("title", item.title)
-            obj.put("url", item.url)
-            arr.put(obj)
-        }
-        return arr.toString()
-    }
-
-    fun decode(rawJson: String?): List<BrowserBookmark> {
-        if (rawJson.isNullOrBlank()) return emptyList()
-        return try {
-            val arr = org.json.JSONArray(rawJson)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val title = obj.optString("title").trim()
-                    val url = obj.optString("url").trim()
-                    if (id.isNotEmpty() && title.isNotEmpty() && url.isNotEmpty()) {
-                        add(BrowserBookmark(id = id, title = title, url = url))
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    fun normalizeInputToUrl(rawInput: String): String {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return "https://www.google.com"
-        val lower = trimmed.lowercase()
-        if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            return trimmed
-        }
-        val looksLikeDomain = !trimmed.contains(" ") && trimmed.contains(".")
-        return if (looksLikeDomain) {
-            "https://$trimmed"
-        } else {
-            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
-            "https://www.google.com/search?q=$encoded"
-        }
-    }
-}
-
-/**
- * Pure, unit-testable back-navigation state machine preventing auto-redirect loops when
- * returning from the connected Sound Control screen to the Device Overview screen.
+ * Pure, unit-testable back-navigation and forget-suppression state machine preventing:
+ * 1. Auto-redirect loops when returning from Sound Controls (`CONNECTED`) to Device Overview (`SCANNING`).
+ * 2. Brief bounce-back into Sound Controls when tapping `Forget This Device` while Android finishes
+ *    dropping the Bluetooth ACL / bond state.
  */
 object MainNavigationPolicy {
+    fun resolveEffectiveConnection(
+        rawConnected: Boolean,
+        forgottenWhileConnected: Boolean
+    ): Boolean = rawConnected && !forgottenWhileConnected
+
+    fun nextForgottenSuppression(
+        rawConnected: Boolean,
+        currentForgotten: Boolean
+    ): Boolean = if (!rawConnected) false else currentForgotten
+
     fun shouldAutoOpenConnected(
         isBluetoothConnected: Boolean,
         userNavigatedBack: Boolean,
@@ -788,11 +634,6 @@ data class PersistedPrefs(
     val universalBluetoothEnabled: Boolean = false,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
-    val browserBackgroundAudio: Boolean = true,
-    val browserDesktopDefault: Boolean = false,
-    val browserBookmarks: List<BrowserBookmark> = emptyList(),
-    val browserHistory: List<BrowserHistoryEntry> = emptyList(),
-    val browserDeveloperMode: Boolean = false,
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
@@ -844,11 +685,6 @@ data class AuraPodUiState(
     val universalBluetoothEnabled: Boolean = false,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
-    val browserBackgroundAudio: Boolean = true,
-    val browserDesktopDefault: Boolean = false,
-    val browserBookmarks: List<BrowserBookmark> = emptyList(),
-    val browserHistory: List<BrowserHistoryEntry> = emptyList(),
-    val browserDeveloperMode: Boolean = false,
     // Utilities & Care state
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,

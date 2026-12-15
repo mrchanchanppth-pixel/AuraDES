@@ -8,7 +8,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import com.aurades.app.browser.GeckoBrowserManager
 import com.aurades.app.ui.viewmodel.AuraPodViewModel
 
 class MainActivity : ComponentActivity() {
@@ -18,7 +17,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Enforce hardware-accelerated rendering for smooth 60-120fps GeckoView scrolling
+        // Enforce hardware-accelerated rendering for silky 60-120fps 3D Compose animations
         window.setFlags(
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -28,9 +27,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-
-        // Pre-warm GeckoView runtime & bundled uBlock Origin silently in background
-        GeckoBrowserManager.prewarm(applicationContext)
 
         setContent {
             AuraPodApp(viewModel = viewModel)

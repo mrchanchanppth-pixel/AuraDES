@@ -1,8 +1,11 @@
 package com.aurades.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,25 +51,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
-import com.aurades.app.ui.components.DualEarbudSplashEmblem
-import com.aurades.app.ui.components.IosAmbientGlassBackdrop
+import com.aurades.app.ui.components.ConnectedCaseOpenOrbitHero
+import com.aurades.app.ui.components.Interactive3DChargingCaseStage
 import com.aurades.app.ui.components.IosBatteryIndicator
+import com.aurades.app.ui.components.IosFrostedPillButton
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
-import com.aurades.app.ui.components.IosPillButton
-import com.aurades.app.ui.components.IosSectionHeader
 import com.aurades.app.ui.components.IosSettingsRow
-import com.aurades.app.ui.components.ScanningRadarEarbud
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
 
 /**
- * Device Overview & Bluetooth Connection Screen:
- * - Disconnected: clean Apple iOS OLED radar & scanning indicator (zero MAC/IP addresses, zero bypass).
- * - Connected (reached via `< AuraPod` or Android Back without redirect loops): frosted-glass
- *   connected device overview showing real name, live battery %, active codec, `Open Sound Controls`,
- *   Bluetooth settings, and Disconnect / Forget action.
+ * Borderless Home / Device Overview & Bluetooth Connection Screen:
+ * - Disconnected: interactive 3D levitating wireless charging case with earbuds visibly resting
+ *   inside/hovering above it against pure OLED black (zero MAC/IP addresses, zero bypass).
+ * - Connected: borderless pure-OLED showcase (no `CONNECTED DEVICE` label, no card outline)
+ *   featuring the choreographed case-opening -> floating cyan/violet 3D earbud orbit animation
+ *   and a sleek borderless frosted-pill `Open Sound Controls` CTA floating cleanly below.
  */
 @Composable
 fun ScanningScreen(
@@ -85,11 +87,6 @@ fun ScanningScreen(
             .fillMaxSize()
             .background(IosColors.PureBlack)
     ) {
-        IosAmbientGlassBackdrop(
-            glowCenterYFraction = if (uiState.isRealBluetoothConnected) 0.24f else 0.34f,
-            glowIntensity = if (uiState.isRealBluetoothConnected) 0.95f else 0.65f
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -125,198 +122,193 @@ fun ScanningScreen(
                 }
             }
 
-            if (uiState.isRealBluetoothConnected) {
-                // Connected Device Overview (reached cleanly via `< AuraPod` or System Back)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    IosSectionHeader(
-                        text = strings.browser.connectedDeviceOverviewHeader,
-                        modifier = Modifier.align(Alignment.Start)
-                    )
-
-                    IosGroupedCard(cornerRadius = 22.dp) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            DualEarbudSplashEmblem(width = 148.dp, height = 104.dp)
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Text(
-                                text = uiState.deviceName,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontSize = 21.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color.White,
-                                textAlign = TextAlign.Center
-                            )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(IosColors.IosGreen)
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                val battery = uiState.batteryLevel
-                                if (battery != null && battery in 0..100) {
-                                    Text(
-                                        text = strings.connectedBatteryTemplate.format(battery),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = Color(0xFFD1D1D6)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    IosBatteryIndicator(levelPercent = battery)
-                                } else {
-                                    Text(
-                                        text = strings.connectedStatusOnly,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = Color(0xFFD1D1D6)
-                                    )
-                                }
-                            }
-
-                            val codecText = uiState.detectedAudioCodec
-                            if (!codecText.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = codecText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(20.dp))
-
-                            IosPillButton(
-                                text = strings.browser.openSoundControlsButton,
-                                onClick = onOpenSoundControls,
-                                containerColor = palette.accent,
-                                contentColor = Color.White,
-                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 13.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    IosGroupedCard(cornerRadius = 16.dp) {
-                        IosSettingsRow(
-                            title = strings.browser.scanAndSwitchBluetoothLabel,
-                            showChevron = true,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bluetooth,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            },
-                            onClick = onOpenBluetoothSettings
-                        )
-
-                        IosHairlineDivider(startIndent = 56.dp)
-
-                        IosSettingsRow(
-                            title = strings.forgetThisDevice,
-                            titleColor = IosColors.DestructiveRed,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.LinkOff,
-                                    contentDescription = null,
-                                    tint = IosColors.DestructiveRed,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            onClick = { showForgetConfirm = true }
-                        )
-                    }
-
-                    // Bottom breathing room above floating AuraPod | Browser pill switcher
-                    Spacer(modifier = Modifier.height(104.dp))
-                }
-            } else {
-                // Clean Disconnected Radar & Scanning Gate
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    ScanningRadarEarbud(
-                        accentColor = palette.accent,
-                        size = 232.dp
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Text(
-                        text = strings.noHeadphonesConnected,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = strings.openCaseSubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+            AnimatedContent(
+                targetState = uiState.isRealBluetoothConnected,
+                transitionSpec = {
+                    (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(340, easing = FastOutSlowInEasing))) togetherWith
+                        fadeOut(tween(220, easing = FastOutSlowInEasing))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                label = "deviceOverviewConnectionState"
+            ) { isConnected ->
+                if (isConnected) {
+                    // Borderless Connected Device Overview floating freely on pure OLED black
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            color = if (uiState.isConnecting) palette.accent else palette.textSecondary,
-                            trackColor = IosColors.Divider,
-                            strokeWidth = 1.6.dp
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Choreographed Case Opening -> Interactive Cyan/Violet Floating 3D Orbit
+                        ConnectedCaseOpenOrbitHero(stageHeight = 248.dp)
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = uiState.deviceName,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        AnimatedContent(
-                            targetState = uiState.isConnecting,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
-                            label = "scanningStatusLabel"
-                        ) { connecting ->
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(IosColors.IosGreen)
+                            )
+                            Spacer(modifier = Modifier.width(7.dp))
+                            val battery = uiState.batteryLevel
+                            if (battery != null && battery in 0..100) {
+                                Text(
+                                    text = strings.connectedBatteryTemplate.format(battery),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                    color = Color(0xFFD1D1D6)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                IosBatteryIndicator(levelPercent = battery)
+                            } else {
+                                Text(
+                                    text = strings.connectedStatusOnly,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                    color = Color(0xFFD1D1D6)
+                                )
+                            }
+                        }
+
+                        val codecText = uiState.detectedAudioCodec
+                        if (!codecText.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (connecting) strings.connecting else strings.scanningForDevices,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                color = if (connecting) palette.accent else palette.textSecondary
+                                text = codecText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
                             )
                         }
-                    }
 
-                    // Bottom clearance above floating AuraPod | Browser switcher
-                    Spacer(modifier = Modifier.height(92.dp))
+                        Spacer(modifier = Modifier.height(26.dp))
+
+                        // Sleek, borderless frosted-pill CTA floating cleanly over OLED black
+                        IosFrostedPillButton(
+                            text = strings.overviewSettings.openSoundControlsButton,
+                            onClick = onOpenSoundControls,
+                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 15.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(34.dp))
+
+                        IosGroupedCard(cornerRadius = 16.dp) {
+                            IosSettingsRow(
+                                title = strings.overviewSettings.scanAndSwitchBluetoothLabel,
+                                showChevron = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bluetooth,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                },
+                                onClick = onOpenBluetoothSettings
+                            )
+
+                            IosHairlineDivider(startIndent = 56.dp)
+
+                            IosSettingsRow(
+                                title = strings.forgetThisDevice,
+                                titleColor = IosColors.DestructiveRed,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LinkOff,
+                                        contentDescription = null,
+                                        tint = IosColors.DestructiveRed,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = { showForgetConfirm = true }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(32.dp))
+                    }
+                } else {
+                    // Clean Disconnected 3D Interactive Charging Case & Bluetooth Scanning Stage
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Interactive3DChargingCaseStage(
+                            accentColor = palette.accent,
+                            isConnecting = uiState.isConnecting,
+                            stageSize = 264.dp
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = strings.noHeadphonesConnected,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = strings.openCaseSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = if (uiState.isConnecting) palette.accent else palette.textSecondary,
+                                trackColor = IosColors.Divider,
+                                strokeWidth = 1.6.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            AnimatedContent(
+                                targetState = uiState.isConnecting,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "scanningStatusLabel"
+                            ) { connecting ->
+                                Text(
+                                    text = if (connecting) strings.connecting else strings.scanningForDevices,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                    color = if (connecting) palette.accent else palette.textSecondary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(36.dp))
+                    }
                 }
             }
         }
