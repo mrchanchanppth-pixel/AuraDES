@@ -379,6 +379,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     navController.popBackStack()
                                 },
                                 onSelectMicMode = viewModel::setMicBoostMode,
+                                onSelectSmartMicMode = viewModel::setSmartMicMode,
                                 onToggleSidetone = { enabled ->
                                     if (enabled) {
                                         val hasRecordAudio = ContextCompat.checkSelfPermission(

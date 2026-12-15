@@ -26,11 +26,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aurades.app.MainActivity
 import com.aurades.app.R
+import com.aurades.app.audio.AiAdaptiveSpectrumAnalyzer
 import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.AuraDiagnosticsLog
 import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SessionSource
+import com.aurades.app.audio.SmartDistanceMicController
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
@@ -79,6 +81,12 @@ class AuraAudioService : Service() {
 
     private val notificationManager: NotificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    private val aiSpectrumAnalyzer: AiAdaptiveSpectrumAnalyzer by lazy {
+        AiAdaptiveSpectrumAnalyzer(applicationContext) { blend ->
+            AuraAudioEngine.getInstance().updateAiAdaptiveBlend(blend)
+        }
     }
 
     private val audioSessionReceiver = object : BroadcastReceiver() {
@@ -193,6 +201,7 @@ class AuraAudioService : Service() {
                 AuraAudioEngine.getInstance().setDspProcessingEnabled(true)
                 promoteToForeground(buildNotification(activeSoundMode))
                 AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+                syncAiAdaptiveAnalyzerState()
                 scheduleDumpSessionDiscovery(null)
             }
 
@@ -204,6 +213,7 @@ class AuraAudioService : Service() {
                     disableDspAndStopSelf("Disconnected during mode update")
                     return START_NOT_STICKY
                 }
+                syncAiAdaptiveAnalyzerState()
                 if (isRunning && BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()) {
                     updateNotification(activeSoundMode)
                 }
@@ -247,6 +257,8 @@ class AuraAudioService : Service() {
         dumpDiscoveryJob?.cancel()
         periodicWatchdogJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
+        aiSpectrumAnalyzer.destroy()
+        SmartDistanceMicController.getInstance(applicationContext).stop()
         unregisterAudioMonitors()
         AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
         serviceScope.cancel()
@@ -266,9 +278,20 @@ class AuraAudioService : Service() {
     }
 
     private fun disableDspAndStopSelf(reason: String) {
+        aiSpectrumAnalyzer.stop()
+        SmartDistanceMicController.getInstance(applicationContext).stop()
         AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
         AuraDiagnosticsLog.info("SVC", "Stopping DSP service: $reason")
         stopForegroundAndSelf()
+    }
+
+    private fun syncAiAdaptiveAnalyzerState() {
+        val btConnected = BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()
+        if (btConnected && activeSoundMode == SoundMode.AI_ADAPTIVE) {
+            aiSpectrumAnalyzer.startIfEligible(AuraAudioEngine.getInstance().getPrimaryPlayerSessionId())
+        } else {
+            aiSpectrumAnalyzer.stop()
+        }
     }
 
     private fun hydrateEnginesFromPrefs() {
@@ -325,6 +348,8 @@ class AuraAudioService : Service() {
                 )
 
                 if (isRunning && BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()) {
+                    SmartDistanceMicController.getInstance(applicationContext).start(prefs.smartMicMode)
+                    syncAiAdaptiveAnalyzerState()
                     updateNotification(activeSoundMode)
                 }
             } catch (_: Exception) {
@@ -387,6 +412,7 @@ class AuraAudioService : Service() {
         )
         if (!result.granted) return
         AuraAudioEngine.getInstance().syncDumpDiscoveredSessions(result.sessions)
+        syncAiAdaptiveAnalyzerState()
         if (result.statusDetail != lastDumpStatusLogged) {
             lastDumpStatusLogged = result.statusDetail
             if (result.sessions.isNotEmpty()) {

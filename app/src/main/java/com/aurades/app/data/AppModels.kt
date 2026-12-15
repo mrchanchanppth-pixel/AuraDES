@@ -150,6 +150,168 @@ enum class MicBoostMode(val id: String, val defaultGain: Int) {
     }
 }
 
+enum class SmartMicRoutingMode(val id: String) {
+    AUTO_DISTANCE("auto_distance"),
+    PHONE_MIC("phone_mic"),
+    EARBUD_MIC("earbud_mic");
+
+    companion object {
+        fun fromId(id: String?): SmartMicRoutingMode =
+            entries.firstOrNull { it.id == id } ?: AUTO_DISTANCE
+    }
+}
+
+enum class ActiveVoiceInputRoute {
+    PHONE_MIC,
+    EARBUD_MIC
+}
+
+data class SmartDistanceMicStatus(
+    val mode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE,
+    val activeRoute: ActiveVoiceInputRoute = ActiveVoiceInputRoute.PHONE_MIC,
+    val isNearPhone: Boolean = true,
+    val lastRssiDbm: Int? = null,
+    val rssiAvailable: Boolean = false
+)
+
+/**
+ * Pure, unit-testable Bluetooth RSSI distance hysteresis & debounce state machine for
+ * Smart Distance Auto-Switch Microphone (Discord / Messenger / Telegram / Gaming Calls).
+ *
+ * - Near Phone (`RSSI >= -65 dBm`, ~< 1.5 m): Routes voice input to phone's built-in bottom mic
+ *   while playback stays on Monster Aura fit D02.
+ * - Away From Phone (`RSSI <= -70 dBm`, ~2-3 m, confirmed over 1.5 s debounce): Seamlessly
+ *   switches voice input to the Bluetooth earbud mic.
+ * - Dead-band (`-69 dBm..-66 dBm`): Holds current route with zero rapid flipping.
+ */
+class SmartDistanceMicHysteresis(
+    initialMode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE
+) {
+    private var mode: SmartMicRoutingMode = initialMode
+    private var isNearPhone: Boolean = initialMode != SmartMicRoutingMode.EARBUD_MIC
+    private var activeRoute: ActiveVoiceInputRoute = when (initialMode) {
+        SmartMicRoutingMode.EARBUD_MIC -> ActiveVoiceInputRoute.EARBUD_MIC
+        SmartMicRoutingMode.PHONE_MIC, SmartMicRoutingMode.AUTO_DISTANCE -> ActiveVoiceInputRoute.PHONE_MIC
+    }
+    private var pendingAwaySinceMs: Long? = null
+    private var pendingNearSinceMs: Long? = null
+    private var lastRssiDbm: Int? = null
+    private var rssiAvailable: Boolean = false
+
+    fun setMode(newMode: SmartMicRoutingMode): SmartDistanceMicStatus {
+        mode = newMode
+        pendingAwaySinceMs = null
+        pendingNearSinceMs = null
+        when (newMode) {
+            SmartMicRoutingMode.PHONE_MIC -> {
+                isNearPhone = true
+                activeRoute = ActiveVoiceInputRoute.PHONE_MIC
+            }
+
+            SmartMicRoutingMode.EARBUD_MIC -> {
+                isNearPhone = false
+                activeRoute = ActiveVoiceInputRoute.EARBUD_MIC
+            }
+
+            SmartMicRoutingMode.AUTO_DISTANCE -> {
+                val rssi = lastRssiDbm
+                if (rssi != null && rssi <= AWAY_THRESHOLD_DBM) {
+                    isNearPhone = false
+                    activeRoute = ActiveVoiceInputRoute.EARBUD_MIC
+                } else {
+                    isNearPhone = true
+                    activeRoute = ActiveVoiceInputRoute.PHONE_MIC
+                }
+            }
+        }
+        return snapshot()
+    }
+
+    fun onRssiSample(rssiDbm: Int?, timestampMs: Long): SmartDistanceMicStatus {
+        if (rssiDbm == null) {
+            rssiAvailable = false
+            lastRssiDbm = null
+            pendingAwaySinceMs = null
+            pendingNearSinceMs = null
+            if (mode == SmartMicRoutingMode.AUTO_DISTANCE) {
+                // Safe default when RSSI is unavailable: crisp Phone Mic
+                isNearPhone = true
+                activeRoute = ActiveVoiceInputRoute.PHONE_MIC
+            }
+            return snapshot()
+        }
+
+        rssiAvailable = true
+        lastRssiDbm = rssiDbm
+
+        if (mode != SmartMicRoutingMode.AUTO_DISTANCE) {
+            return snapshot()
+        }
+
+        when {
+            rssiDbm <= AWAY_THRESHOLD_DBM -> {
+                pendingNearSinceMs = null
+                if (activeRoute == ActiveVoiceInputRoute.PHONE_MIC) {
+                    val since = pendingAwaySinceMs
+                    if (since == null) {
+                        pendingAwaySinceMs = timestampMs
+                    } else if (timestampMs - since >= AWAY_DEBOUNCE_MS) {
+                        isNearPhone = false
+                        activeRoute = ActiveVoiceInputRoute.EARBUD_MIC
+                        pendingAwaySinceMs = null
+                    }
+                }
+            }
+
+            rssiDbm >= NEAR_THRESHOLD_DBM -> {
+                pendingAwaySinceMs = null
+                if (activeRoute == ActiveVoiceInputRoute.EARBUD_MIC) {
+                    val since = pendingNearSinceMs
+                    if (since == null) {
+                        pendingNearSinceMs = timestampMs
+                    } else if (timestampMs - since >= NEAR_DEBOUNCE_MS) {
+                        isNearPhone = true
+                        activeRoute = ActiveVoiceInputRoute.PHONE_MIC
+                        pendingNearSinceMs = null
+                    }
+                } else {
+                    isNearPhone = true
+                }
+            }
+
+            else -> {
+                // Inside hysteresis dead-band (-69..-66 dBm): cancel pending switches and hold steady
+                pendingAwaySinceMs = null
+                pendingNearSinceMs = null
+            }
+        }
+        return snapshot()
+    }
+
+    fun resetConnection(): SmartDistanceMicStatus {
+        pendingAwaySinceMs = null
+        pendingNearSinceMs = null
+        lastRssiDbm = null
+        rssiAvailable = false
+        return setMode(mode)
+    }
+
+    fun snapshot(): SmartDistanceMicStatus = SmartDistanceMicStatus(
+        mode = mode,
+        activeRoute = activeRoute,
+        isNearPhone = isNearPhone,
+        lastRssiDbm = lastRssiDbm,
+        rssiAvailable = rssiAvailable
+    )
+
+    companion object {
+        const val NEAR_THRESHOLD_DBM = -65
+        const val AWAY_THRESHOLD_DBM = -70
+        const val AWAY_DEBOUNCE_MS = 1_500L
+        const val NEAR_DEBOUNCE_MS = 1_000L
+    }
+}
+
 enum class SleepTimerPreset(val id: String, val minutes: Int) {
     OFF("off", 0),
     MIN_15("15m", 15),
@@ -418,6 +580,7 @@ data class PersistedPrefs(
     val micBoostMode: MicBoostMode = MicBoostMode.CLEAR_VOICE,
     val micGain: Int = 72,
     val sidetoneEnabled: Boolean = false,
+    val smartMicMode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE,
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
@@ -466,6 +629,8 @@ data class AuraPodUiState(
     val micBoostMode: MicBoostMode = MicBoostMode.CLEAR_VOICE,
     val micGain: Int = MicBoostMode.CLEAR_VOICE.defaultGain,
     val sidetoneEnabled: Boolean = false,
+    val smartMicMode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE,
+    val smartMicStatus: SmartDistanceMicStatus = SmartDistanceMicStatus(),
     val autoConnect: Boolean = true,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,

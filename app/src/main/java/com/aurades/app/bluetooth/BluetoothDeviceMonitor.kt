@@ -344,6 +344,23 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
     }
 
     /**
+     * Safely returns the currently connected target Monster Aura fit D02 [BluetoothDevice] when
+     * `BLUETOOTH_CONNECT` is granted, or `null` if disconnected or unpermitted.
+     */
+    @SuppressLint("MissingPermission")
+    fun getConnectedTargetBluetoothDevice(): BluetoothDevice? {
+        if (!hasBluetoothConnectPermission()) return null
+        val targetAddress = activeDeviceAddressInternal ?: return null
+        return try {
+            collectConnectedBluetoothDevices().firstOrNull { it.address == targetAddress }
+                ?: bluetoothManager?.adapter?.let { safeBondedDevices(it) }
+                    ?.firstOrNull { it.address == targetAddress }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Attempts to unpair the active Bluetooth device safely, falling back cleanly to
      * Android Bluetooth Settings when Android 15 restricts removeBond().
      */

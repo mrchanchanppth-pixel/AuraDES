@@ -7,6 +7,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -35,18 +37,27 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Set versionCode / versionName from run number
+      - name: Set versionCode / versionName from tag or run number
         id: version
         env:
           RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re, sys
 
           run_number = int(os.environ["RUN_NUMBER"])
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+
           version_code = 10000 + run_number
-          version_name = f"1.0.{run_number}"
-          tag = f"v{version_name}"
+          if ref_type == "tag" and ref_name.startswith("v"):
+              tag = ref_name
+              version_name = ref_name.lstrip("v")
+          else:
+              version_name = f"1.0.{run_number}"
+              tag = f"v{version_name}"
 
           gradle_file = pathlib.Path("app/build.gradle.kts")
           content = gradle_file.read_text(encoding="utf-8")
@@ -75,6 +86,9 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
+
+      - name: Verify debug APK build
+        run: ./gradlew assembleDebug
 
       - name: Build hardened (R8) release APK
         env:
@@ -118,9 +132,9 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "• Bug fixes, UI polish, and audio performance improvements"
-            echo "• Improved update reliability and app stability"
-            echo "• Enhanced Spatial 3D and Sub-Bass tuning responsiveness"
+            echo "• Upgraded Real-Time AI Smart Audio DSP across Natural, 3D Spatial, AI Adaptive, and Sub-Bass 3D"
+            echo "• Added Smart Distance Auto-Switch Microphone for crystal-clear Discord and gaming voice calls"
+            echo "• Refined iOS frosted glassmorphism UI, 3D orbiting earbuds, and click-free audio performance"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then

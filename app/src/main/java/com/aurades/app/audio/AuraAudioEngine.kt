@@ -32,8 +32,9 @@ class SessionDspHolder(
     val fallbackBassBoost: BassBoost? = null
 ) {
     // Live parameter cache (accessed under AuraAudioEngine.lifecycleLock) to enable click-free
-    // in-place per-band EQ & Limiter updates with zero redundant IPC or session recreation.
+    // in-place per-band Pre-EQ, MBC, & Limiter updates with zero redundant IPC or session recreation.
     var lastAppliedGainsDb: FloatArray? = null
+    var lastAppliedMbcBands: List<MbcBandSpec>? = null
     var lastAppliedLimiter: LimiterSpec? = null
     var lastAppliedBalance: Float? = null
     var lastAppliedVirtualizerStrength: Int? = null
@@ -163,6 +164,18 @@ class AuraAudioEngine private constructor() {
     private var lastLoggedMode: SoundMode? = null
 
     @Volatile
+    private var aiAdaptiveBlend: Float = AuraDspTuning.DEFAULT_AI_ADAPTIVE_BLEND
+
+    @Volatile
+    private var lastSubBassPercent: Int = 85
+
+    @Volatile
+    private var lastSurroundPercent: Int = 75
+
+    @Volatile
+    private var lastVocalPercent: Int = 62
+
+    @Volatile
     private var dspProcessingEnabled: Boolean = false
 
     private val _stereoBalanceFlow = MutableStateFlow(0f)
@@ -251,13 +264,17 @@ class AuraAudioEngine private constructor() {
         surroundPercent: Int,
         vocalPercent: Int
     ) {
-        val resolved = AuraDspTuning.resolveProfile(
-            soundMode = soundMode,
-            subBassPercent = subBassPercent,
-            surroundPercent = surroundPercent,
-            vocalPercent = vocalPercent
-        )
         synchronized(lifecycleLock) {
+            lastSubBassPercent = subBassPercent
+            lastSurroundPercent = surroundPercent
+            lastVocalPercent = vocalPercent
+            val resolved = AuraDspTuning.resolveProfile(
+                soundMode = soundMode,
+                subBassPercent = subBassPercent,
+                surroundPercent = surroundPercent,
+                vocalPercent = vocalPercent,
+                aiAdaptiveBlend = aiAdaptiveBlend
+            )
             val modeChanged = lastLoggedMode != soundMode
             lastLoggedMode = soundMode
             activeProfile = resolved
@@ -271,6 +288,36 @@ class AuraAudioEngine private constructor() {
                 )
             }
         }
+    }
+
+    /**
+     * Zero-click live update from [AiAdaptiveSpectrumAnalyzer] steering AI Adaptive smoothly
+     * between Speech/Gaming Focus (`0.0f`) and Music/Media Richness (`1.0f`) in-place.
+     */
+    fun updateAiAdaptiveBlend(musicBlend: Float) {
+        val clamped = musicBlend.coerceIn(0f, 1f)
+        synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return
+            if (activeProfile.soundMode != SoundMode.AI_ADAPTIVE) return
+            if (abs(clamped - aiAdaptiveBlend) < AI_BLEND_MIN_DELTA) return
+            aiAdaptiveBlend = clamped
+            activeProfile = AuraDspTuning.resolveProfile(
+                soundMode = SoundMode.AI_ADAPTIVE,
+                subBassPercent = lastSubBassPercent,
+                surroundPercent = lastSurroundPercent,
+                vocalPercent = lastVocalPercent,
+                aiAdaptiveBlend = clamped
+            )
+            applyStateToAllSessionsLocked()
+        }
+    }
+
+    /**
+     * Returns the first active non-global player session ID (Spotify / DUMP YouTube / TikTok / Game)
+     * for attaching [AiAdaptiveSpectrumAnalyzer] cleanly without touching blocked session `0`.
+     */
+    fun getPrimaryPlayerSessionId(): Int? {
+        return sessionsRegistry.sessionIdsSnapshot().firstOrNull { it > GLOBAL_OUTPUT_MIX_SESSION }
     }
 
     fun getCurrentProfile(): AuraDspProfile = activeProfile
@@ -707,8 +754,9 @@ class AuraAudioEngine private constructor() {
                 dynamicsProcessing = dp,
                 virtualizer = virt
             ).apply {
-                // Config constructor already applied initial 10-band Pre-EQ and Limiter cleanly
+                // Config constructor already applied initial 10-band Pre-EQ, 3-band MBC, and Limiter cleanly
                 lastAppliedGainsDb = clampGainsCopy(activeProfile.preEqGainsDb)
+                lastAppliedMbcBands = activeProfile.mbcBands
                 lastAppliedLimiter = activeProfile.limiter
                 lastAppliedBalance = normalizedBalance
             }
@@ -915,23 +963,25 @@ class AuraAudioEngine private constructor() {
 
     private fun buildSharedConfig(profile: AuraDspProfile): DynamicsProcessing.Config {
         val preEq = buildPreEqStage(profile)
+        val mbc = buildMbcStage(profile)
         val limiter = buildLimiterStage(profile.limiter)
 
-        // Strictly 10 Pre-EQ bands (<= 16 for Android 15 AIDL) + Output Limiter.
-        // MBC is intentionally omitted (mbcInUse = false) to eliminate crossover phase clicks and
-        // -18 dB dynamic volume drops when switching between Natural, 3D Spatial, AI Adaptive, and Sub-Bass 3D.
+        // Strictly 10 Pre-EQ + 3 MBC = 13 bands (<= 16 for Android 15 AIDL).
+        // Both Pre-EQ and MBC stay structurally enabled (0 dB flat + 1:1 unity MBC in Natural)
+        // so live mode switches update bands in-place with zero stage-toggle clicks or volume drops.
         return DynamicsProcessing.Config.Builder(
             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
             STEREO_CHANNEL_COUNT,
             true,
             AuraDspTuning.EQ_BAND_COUNT,
-            false,
-            0,
+            true,
+            AuraDspTuning.MBC_BAND_COUNT,
             false,
             0,
             true
         )
             .setPreEqAllChannelsTo(preEq)
+            .setMbcAllChannelsTo(mbc)
             .setLimiterAllChannelsTo(limiter)
             .build()
     }
@@ -1001,13 +1051,24 @@ class AuraAudioEngine private constructor() {
                 holder.lastAppliedGainsDb = targetGains
             }
 
-            // 3. In-place Output Limiter update (only when limiter parameters or enabled state changed)
+            // 3. Click-free in-place 3-band MBC updates (changed bands only; unity 1:1 in Natural)
+            val targetMbcBands = profile.mbcBands
+            val changedMbcBands = computeChangedMbcBandIndices(holder.lastAppliedMbcBands, targetMbcBands)
+            for (bandIdx in changedMbcBands) {
+                val spec = targetMbcBands.getOrElse(bandIdx) { AuraDspTuning.UNITY_MBC_BANDS[bandIdx] }
+                dp.setMbcBandAllChannelsTo(bandIdx, buildMbcBand(spec))
+            }
+            if (changedMbcBands.isNotEmpty() || holder.lastAppliedMbcBands == null) {
+                holder.lastAppliedMbcBands = targetMbcBands
+            }
+
+            // 4. In-place Output Limiter update (only when limiter parameters or enabled state changed)
             if (shouldUpdateLimiter(holder.lastAppliedLimiter, profile.limiter)) {
                 dp.setLimiterAllChannelsTo(buildLimiterStage(profile.limiter))
                 holder.lastAppliedLimiter = profile.limiter
             }
 
-            // 4. Avoid redundant EFFECT_CMD_ENABLE IPC when already enabled
+            // 5. Avoid redundant EFFECT_CMD_ENABLE IPC when already enabled
             if (!safeAudioFxFlag { dp.enabled }) {
                 dp.enabled = true
             }
@@ -1128,6 +1189,32 @@ class AuraAudioEngine private constructor() {
         return eq
     }
 
+    private fun buildMbcStage(profile: AuraDspProfile): DynamicsProcessing.Mbc {
+        // Keep MBC structurally enabled (1:1 unity in Natural) so mode transitions never toggle stage enable
+        val mbc = DynamicsProcessing.Mbc(true, true, AuraDspTuning.MBC_BAND_COUNT)
+        for (bandIdx in 0 until AuraDspTuning.MBC_BAND_COUNT) {
+            val spec = profile.mbcBands.getOrElse(bandIdx) { AuraDspTuning.UNITY_MBC_BANDS[bandIdx] }
+            mbc.setBand(bandIdx, buildMbcBand(spec))
+        }
+        return mbc
+    }
+
+    private fun buildMbcBand(spec: MbcBandSpec): DynamicsProcessing.MbcBand {
+        return DynamicsProcessing.MbcBand(
+            spec.enabled,
+            spec.cutoffFrequencyHz,
+            spec.attackTimeMs,
+            spec.releaseTimeMs,
+            spec.ratio,
+            spec.thresholdDb,
+            spec.kneeWidthDb,
+            spec.noiseGateThresholdDb,
+            spec.expanderRatio,
+            spec.preGainDb,
+            spec.postGainDb
+        )
+    }
+
     private fun buildLimiterStage(spec: LimiterSpec): DynamicsProcessing.Limiter {
         return DynamicsProcessing.Limiter(
             true,
@@ -1209,6 +1296,7 @@ class AuraAudioEngine private constructor() {
         private const val STEREO_CHANNEL_COUNT = 2
         private const val CHANNEL_LEFT = 0
         private const val CHANNEL_RIGHT = 1
+        private const val AI_BLEND_MIN_DELTA = 0.03f
 
         // Prefer Int.MAX_VALUE to claim control over OEM global system audio effects on session 0
         private val EFFECT_PRIORITIES = intArrayOf(Int.MAX_VALUE, 1_000, 0)
@@ -1238,6 +1326,27 @@ class AuraAudioEngine private constructor() {
             val changed = ArrayList<Int>(bandCount)
             for (i in 0 until bandCount) {
                 if (abs(targetGainsDb[i] - previousGainsDb[i]) >= epsilonDb) {
+                    changed.add(i)
+                }
+            }
+            return changed
+        }
+
+        /**
+         * Pure, unit-testable diff helper returning only MBC band indices whose parameters changed
+         * so live mode switches update MBC bands in-place with zero stage reset.
+         */
+        fun computeChangedMbcBandIndices(
+            previousBands: List<MbcBandSpec>?,
+            targetBands: List<MbcBandSpec>
+        ): List<Int> {
+            val bandCount = minOf(AuraDspTuning.MBC_BAND_COUNT, targetBands.size)
+            if (previousBands == null || previousBands.size < bandCount) {
+                return (0 until bandCount).toList()
+            }
+            val changed = ArrayList<Int>(bandCount)
+            for (i in 0 until bandCount) {
+                if (previousBands[i] != targetBands[i]) {
                     changed.add(i)
                 }
             }

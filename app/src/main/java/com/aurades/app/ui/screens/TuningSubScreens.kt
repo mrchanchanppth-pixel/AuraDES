@@ -1,6 +1,7 @@
 package com.aurades.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,20 +12,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aurades.app.data.ActiveVoiceInputRoute
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.MicBoostMode
+import com.aurades.app.data.SmartMicRoutingMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.VocalPreset
@@ -187,16 +194,82 @@ fun MicrophoneBoostScreen(
     uiState: AuraPodUiState,
     onBack: () -> Unit,
     onSelectMicMode: (MicBoostMode) -> Unit,
+    onSelectSmartMicMode: (SmartMicRoutingMode) -> Unit,
     onToggleSidetone: (Boolean) -> Unit,
     onMicGainChange: (Int) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val palette = LocalAuraPalette.current
+    val smartStatus = uiState.smartMicStatus
+    val isPhoneRoute = smartStatus.activeRoute == ActiveVoiceInputRoute.PHONE_MIC
 
     TuningSubPageScaffold(
         title = strings.micBoostTitle,
         backLabel = uiState.deviceName,
         onBack = onBack
     ) {
+        // Smart Distance Auto-Switch Mic (Discord / Messenger / Telegram / Gaming Calls)
+        IosSectionHeader(text = strings.smartMicHeader)
+        IosGroupedCard(cornerRadius = 16.dp) {
+            // Live translucent frosted status pill showing active voice input route
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isPhoneRoute) IosColors.IosGreen else palette.accent)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.smartMicLiveStatusLabel(smartStatus),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White
+                    )
+                    val rssi = smartStatus.lastRssiDbm
+                    if (smartStatus.mode == SmartMicRoutingMode.AUTO_DISTANCE && smartStatus.rssiAvailable && rssi != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${rssi} dBm",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+            }
+
+            IosHairlineDivider(startIndent = 16.dp)
+
+            SmartMicRoutingMode.entries.forEachIndexed { index, routingMode ->
+                IosCheckmarkOptionRow(
+                    title = strings.smartMicModeLabel(routingMode),
+                    subtitle = strings.smartMicModeDesc(routingMode),
+                    selected = uiState.smartMicMode == routingMode,
+                    onClick = { onSelectSmartMicMode(routingMode) }
+                )
+                if (index < SmartMicRoutingMode.entries.lastIndex) {
+                    IosHairlineDivider(startIndent = 16.dp)
+                }
+            }
+        }
+        IosSectionFooter(text = strings.smartMicFooterDesc)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         IosSectionHeader(text = strings.smartPresetsHeader)
         IosGroupedCard(cornerRadius = 16.dp) {
             MicBoostMode.entries.forEachIndexed { index, mode ->

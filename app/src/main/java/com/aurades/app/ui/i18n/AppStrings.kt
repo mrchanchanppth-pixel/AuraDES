@@ -2,10 +2,13 @@ package com.aurades.app.ui.i18n
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.aurades.app.data.ActiveVoiceInputRoute
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.SleepTimerPreset
+import com.aurades.app.data.SmartDistanceMicStatus
+import com.aurades.app.data.SmartMicRoutingMode
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
@@ -198,13 +201,25 @@ data class AppStrings(
     val vocalStudioCrisp: String,
     val vocalStudioCrispDesc: String,
 
-    // Microphone Boost Modes
+    // Microphone Boost Modes & Smart Distance Mic (Discord / Call Clear)
     val micModeNormal: String,
     val micModeNormalDesc: String,
     val micModeClearVoice: String,
     val micModeClearVoiceDesc: String,
     val micModeOutdoorEnc: String,
     val micModeOutdoorEncDesc: String,
+    val smartMicHeader: String,
+    val smartMicAutoTitle: String,
+    val smartMicAutoDesc: String,
+    val smartMicPhoneTitle: String,
+    val smartMicPhoneDesc: String,
+    val smartMicEarbudTitle: String,
+    val smartMicEarbudDesc: String,
+    val smartMicStatusNearPhone: String,
+    val smartMicStatusAwayEarbud: String,
+    val smartMicStatusPhoneLocked: String,
+    val smartMicStatusEarbudLocked: String,
+    val smartMicFooterDesc: String,
 
     // Screen 4: App Settings & Language Sub-Page
     val appSettingsTitle: String,
@@ -313,6 +328,29 @@ data class AppStrings(
         MicBoostMode.NORMAL -> micModeNormalDesc
         MicBoostMode.CLEAR_VOICE -> micModeClearVoiceDesc
         MicBoostMode.OUTDOOR_ENC -> micModeOutdoorEncDesc
+    }
+
+    fun smartMicModeLabel(mode: SmartMicRoutingMode): String = when (mode) {
+        SmartMicRoutingMode.AUTO_DISTANCE -> smartMicAutoTitle
+        SmartMicRoutingMode.PHONE_MIC -> smartMicPhoneTitle
+        SmartMicRoutingMode.EARBUD_MIC -> smartMicEarbudTitle
+    }
+
+    fun smartMicModeDesc(mode: SmartMicRoutingMode): String = when (mode) {
+        SmartMicRoutingMode.AUTO_DISTANCE -> smartMicAutoDesc
+        SmartMicRoutingMode.PHONE_MIC -> smartMicPhoneDesc
+        SmartMicRoutingMode.EARBUD_MIC -> smartMicEarbudDesc
+    }
+
+    fun smartMicLiveStatusLabel(status: SmartDistanceMicStatus): String = when (status.mode) {
+        SmartMicRoutingMode.AUTO_DISTANCE -> if (status.activeRoute == ActiveVoiceInputRoute.PHONE_MIC) {
+            smartMicStatusNearPhone
+        } else {
+            smartMicStatusAwayEarbud
+        }
+
+        SmartMicRoutingMode.PHONE_MIC -> smartMicStatusPhoneLocked
+        SmartMicRoutingMode.EARBUD_MIC -> smartMicStatusEarbudLocked
     }
 
     fun sleepTimerPresetLabel(preset: SleepTimerPreset): String = when (preset) {
@@ -550,6 +588,18 @@ val EnglishStrings = AppStrings(
     micModeClearVoiceDesc = "Isolates speech and boosts vocal clarity on calls",
     micModeOutdoorEnc = "Outdoor ENC",
     micModeOutdoorEncDesc = "Strong wind and street traffic noise suppression",
+    smartMicHeader = "SMART DISTANCE MIC (DISCORD / CALL CLEAR)",
+    smartMicAutoTitle = "Auto (Distance)",
+    smartMicAutoDesc = "Phone mic near phone (<1.5m), switches to earbud mic when away (>2m)",
+    smartMicPhoneTitle = "Phone Mic",
+    smartMicPhoneDesc = "Always use phone bottom mic for crisp Discord & gaming calls",
+    smartMicEarbudTitle = "Earbud Mic",
+    smartMicEarbudDesc = "Always use Monster Aura fit D02 microphone during voice calls",
+    smartMicStatusNearPhone = "Near Phone • Phone Mic Active",
+    smartMicStatusAwayEarbud = "Away • Earbud Mic Active",
+    smartMicStatusPhoneLocked = "Phone Mic Active",
+    smartMicStatusEarbudLocked = "Earbud Mic Active",
+    smartMicFooterDesc = "Keeps call audio in your earbuds while routing voice input to your phone's crisp bottom mic for Discord Krisp AI, Messenger, Telegram, and gaming.",
 
     appSettingsTitle = "App Settings",
     appearanceThemeHeader = "APPEARANCE & THEME",
@@ -777,6 +827,18 @@ val KhmerStrings = AppStrings(
     micModeClearVoiceDesc = "ញែកសំឡេងនិយាយ និងបង្កើនភាពច្បាស់ពេលហៅ",
     micModeOutdoorEnc = "កាត់សំឡេងក្រៅ",
     micModeOutdoorEncDesc = "កាត់បន្ថយសំឡេងខ្យល់ និងសំឡេងរំខានតាមផ្លូវ",
+    smartMicHeader = "មីក្រូហ្វូនឆ្លាតវៃតាមចម្ងាយ (DISCORD / CALL)",
+    smartMicAutoTitle = "ស្វ័យប្រវត្តិ (តាមចម្ងាយ)",
+    smartMicAutoDesc = "ប្រើមីក្រូហ្វូនទូរសព្ទពេលនៅជិត (<1.5m) និងប្តូរទៅកាសពេលដើរឆ្ងាយ (>2m)",
+    smartMicPhoneTitle = "មីក្រូហ្វូនទូរសព្ទ",
+    smartMicPhoneDesc = "ប្រើមីក្រូហ្វូនទូរសព្ទជានិច្ច សម្រាប់ Discord និងហ្គេមច្បាស់ល្អ",
+    smartMicEarbudTitle = "មីក្រូហ្វូនកាស",
+    smartMicEarbudDesc = "ប្រើមីក្រូហ្វូន Monster Aura fit D02 ជានិច្ចពេលហៅសំឡេង",
+    smartMicStatusNearPhone = "នៅជិតទូរសព្ទ • កំពុងប្រើមីក្រូហ្វូនទូរសព្ទ",
+    smartMicStatusAwayEarbud = "នៅឆ្ងាយ • កំពុងប្រើមីក្រូហ្វូនកាស",
+    smartMicStatusPhoneLocked = "កំពុងប្រើមីក្រូហ្វូនទូរសព្ទ",
+    smartMicStatusEarbudLocked = "កំពុងប្រើមីក្រូហ្វូនកាស",
+    smartMicFooterDesc = "រក្សាសំឡេងហៅក្នុងកាស ខណៈបញ្ជូនសំឡេងនិយាយតាមមីក្រូហ្វូនទូរសព្ទសម្រាប់ Discord Krisp AI, Messenger, Telegram និងហ្គេម។",
 
     appSettingsTitle = "ការកំណត់កម្មវិធី",
     appearanceThemeHeader = "រូបរាង និងពណ៌",

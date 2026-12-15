@@ -138,6 +138,13 @@ class FocusSoundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!isPlaying) {
+            stopPlaybackAndSelf(stoppedExternally = false)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         stopAudioLoopAndReleaseAll()
         balanceSyncJob?.cancel()

@@ -366,10 +366,10 @@ class MicrophoneAndWatchdogTest {
         val band3600Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 3600f)
         val band14000Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 14000f)
 
-        assertTrue("60 Hz fallback band should preserve deep Sub-Bass 3D punch ($band60Hz)", band60Hz > 8.0f)
-        assertTrue("230 Hz fallback band should preserve anti-mud scoop ($band230Hz)", band230Hz < -2.0f)
-        assertTrue("910 Hz fallback band should track warm mid transition ($band910Hz)", band910Hz > 0.5f)
-        assertTrue("3.6 kHz fallback band should preserve crisp vocal clarity ($band3600Hz)", band3600Hz > 4.0f)
+        assertTrue("60 Hz fallback band should preserve deep Sub-Bass 3D punch ($band60Hz)", band60Hz > 8.5f)
+        assertTrue("230 Hz fallback band should preserve deep anti-mud scoop ($band230Hz)", band230Hz < -3.0f)
+        assertTrue("910 Hz fallback band should stay neutral near 0 dB ($band910Hz)", band910Hz in -0.5f..0.2f)
+        assertTrue("3.6 kHz fallback band should preserve crisp vocal clarity ($band3600Hz)", band3600Hz > 4.5f)
         assertTrue("14 kHz fallback band should preserve airy 3D sparkle ($band14000Hz)", band14000Hz > 4.5f)
 
         // Millibel conversion clamps cleanly to hardware bounds

@@ -20,6 +20,7 @@ import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.MicrophoneBoostEngine
 import com.aurades.app.audio.PermissionsBatteryDiagnostic
 import com.aurades.app.audio.SafeVolumeController
+import com.aurades.app.audio.SmartDistanceMicController
 import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.AccentColorOption
@@ -32,6 +33,7 @@ import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SleepTimerPreset
+import com.aurades.app.data.SmartMicRoutingMode
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SoundModeReducer
 import com.aurades.app.data.SubBassPreset
@@ -66,6 +68,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private val auraAudioEngine = AuraAudioEngine.getInstance()
     private val speakerCleanerEngine = SpeakerCleanerEngine()
     private val microphoneBoostEngine = MicrophoneBoostEngine(application.applicationContext)
+    private val smartDistanceMicController = SmartDistanceMicController.getInstance(application.applicationContext)
     private val bluetoothMonitor = BluetoothDeviceMonitor.getInstance(application.applicationContext)
 
     private val _uiState = MutableStateFlow(AuraPodUiState())
@@ -91,6 +94,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         observeBluetoothState()
         observeSleepTimerState()
         observeFocusSoundState()
+        observeSmartDistanceMicState()
         hydrateInitialState()
         checkForUpdates(isManual = false)
     }
@@ -123,6 +127,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 val appCtx = getApplication<Application>().applicationContext
                 if (!targetConnected) {
                     auraAudioEngine.setDspProcessingEnabled(false)
+                    smartDistanceMicController.stop()
                     AuraAudioService.stop(appCtx)
                     if (becameDisconnected) {
                         stopSidetoneAndRestoreBluetooth()
@@ -130,6 +135,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     }
                 } else if (becameConnected && _uiState.value.isLoaded) {
                     auraAudioEngine.setDspProcessingEnabled(true)
+                    smartDistanceMicController.start(_uiState.value.smartMicMode)
                     if (_uiState.value.autoConnect) {
                         applyCurrentDspTuning()
                     }
@@ -186,6 +192,16 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                         volume = _uiState.value.focusSoundVolume,
                         activeCustomTrackId = null
                     )
+                }
+            }
+        }
+    }
+
+    private fun observeSmartDistanceMicState() {
+        viewModelScope.launch {
+            smartDistanceMicController.status.collect { status ->
+                _uiState.update { current ->
+                    current.copy(smartMicStatus = status)
                 }
             }
         }
@@ -260,6 +276,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     micGain = prefs.micGain,
                     // Never auto-start Sidetone on cold launch so Bluetooth stays in AAC Stereo A2DP
                     sidetoneEnabled = false,
+                    smartMicMode = prefs.smartMicMode,
+                    smartMicStatus = smartDistanceMicController.status.value.copy(mode = prefs.smartMicMode),
                     autoConnect = prefs.autoConnect,
                     forceAacHd = prefs.forceAacHd,
                     backgroundService = prefs.backgroundService,
@@ -291,8 +309,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyCurrentDspTuning()
             }
             if (prefs.backgroundService && targetConnected) {
+                smartDistanceMicController.start(prefs.smartMicMode)
                 AuraAudioService.start(appCtx, prefs.soundMode)
             } else {
+                if (targetConnected) {
+                    smartDistanceMicController.start(prefs.smartMicMode)
+                } else {
+                    smartDistanceMicController.stop()
+                }
                 AuraAudioService.stop(appCtx)
             }
         }
@@ -499,6 +523,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         }
         microphoneBoostEngine.updateConfig(mode, mode.defaultGain)
         persistMicStateDebounced(immediate = true)
+    }
+
+    fun setSmartMicMode(mode: SmartMicRoutingMode) {
+        _uiState.update { it.copy(smartMicMode = mode) }
+        smartDistanceMicController.setMode(mode)
+        viewModelScope.launch { repository.setSmartMicMode(mode) }
     }
 
     fun setMicGain(gain: Int) {
@@ -1175,10 +1205,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             auraAudioEngine.setDspProcessingEnabled(connected)
             if (connected) {
                 auraAudioEngine.verifyAndHealActiveSessions()
+                smartDistanceMicController.start(snap.smartMicMode)
                 if (snap.backgroundService && !AuraAudioService.isRunning) {
                     AuraAudioService.start(appCtx, snap.soundMode)
                 }
             } else {
+                smartDistanceMicController.stop()
                 AuraAudioService.stop(appCtx)
             }
         }

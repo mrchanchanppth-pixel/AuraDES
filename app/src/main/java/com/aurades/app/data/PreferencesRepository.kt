@@ -45,6 +45,7 @@ class PreferencesRepository(private val context: Context) {
         val MIC_BOOST_MODE = stringPreferencesKey("mic_boost_mode")
         val MIC_GAIN = intPreferencesKey("mic_gain")
         val SIDETONE_ENABLED = booleanPreferencesKey("sidetone_enabled")
+        val SMART_MIC_MODE = stringPreferencesKey("smart_mic_mode")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
         val FORCE_AAC_HD = booleanPreferencesKey("force_aac_hd")
         val BACKGROUND_SERVICE = booleanPreferencesKey("background_service")
@@ -129,6 +130,7 @@ class PreferencesRepository(private val context: Context) {
                 micBoostMode = micMode,
                 micGain = (prefs[Keys.MIC_GAIN] ?: micMode.defaultGain).coerceIn(0, 100),
                 sidetoneEnabled = prefs[Keys.SIDETONE_ENABLED] ?: false,
+                smartMicMode = SmartMicRoutingMode.fromId(prefs[Keys.SMART_MIC_MODE]),
                 autoConnect = prefs[Keys.AUTO_CONNECT] ?: true,
                 forceAacHd = prefs[Keys.FORCE_AAC_HD] ?: true,
                 backgroundService = prefs[Keys.BACKGROUND_SERVICE] ?: true,
@@ -212,6 +214,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.MIC_GAIN] = gain.coerceIn(0, 100)
             prefs[Keys.SIDETONE_ENABLED] = sidetone
         }
+    }
+
+    suspend fun setSmartMicMode(mode: SmartMicRoutingMode) {
+        context.auraPodDataStore.edit { it[Keys.SMART_MIC_MODE] = mode.id }
     }
 
     suspend fun saveSafeVolume(enabled: Boolean, limit: Int) {

@@ -81,13 +81,15 @@ data class AuraDspProfile(
  */
 object AuraDspTuning {
 
-    // Strictly 10 bands (<= 16; NEVER > 32 for Android 15 AIDL compatibility)
+    // Strictly 10 Pre-EQ bands + 3 MBC bands = 13 total (<= 16; NEVER > 32 for Android 15 AIDL)
     const val EQ_BAND_COUNT = 10
     const val MBC_BAND_COUNT = 3
     const val MAX_VIRTUALIZER_STRENGTH = 1000
     const val MAX_FALLBACK_BASS_BOOST_STRENGTH = 850
     const val AI_ADAPTIVE_VIRTUALIZER_STRENGTH = 500
     const val SPATIAL_CINEMA_VIRTUALIZER_STRENGTH = 800
+    const val DEFAULT_AI_ADAPTIVE_BLEND = 0.55f
+    const val NATURAL_HIGH_BASS_LIMITER_TRIGGER_DB = 8.0f
 
     const val BAND_32_HZ = 0
     const val BAND_64_HZ = 1
@@ -116,38 +118,156 @@ object AuraDspTuning {
     )
 
     /**
-     * 3-band Multi-Band Compressor (Low 20-180 Hz, Mid 180-2500 Hz, High 2500-20000 Hz)
-     * keeping low-end punchy and controlled while preserving warm, clear vocals.
+     * Bit-transparent 1:1 unity MBC bands used in Natural mode so the MBC stage stays structurally
+     * active (zero stage-toggle click) while applying zero dynamic compression.
      */
-    val DEFAULT_MBC_BANDS: List<MbcBandSpec> = listOf(
+    val UNITY_MBC_BANDS: List<MbcBandSpec> = listOf(
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 180f,
+            attackTimeMs = 15f,
+            releaseTimeMs = 120f,
+            ratio = 1.0f,
+            thresholdDb = 0f,
+            kneeWidthDb = 0f,
+            postGainDb = 0f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 2500f,
+            attackTimeMs = 10f,
+            releaseTimeMs = 90f,
+            ratio = 1.0f,
+            thresholdDb = 0f,
+            kneeWidthDb = 0f,
+            postGainDb = 0f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 20000f,
+            attackTimeMs = 8f,
+            releaseTimeMs = 70f,
+            ratio = 1.0f,
+            thresholdDb = 0f,
+            kneeWidthDb = 0f,
+            postGainDb = 0f
+        )
+    )
+
+    /**
+     * Gentle peak-only mastering MBC shaping for 3D Spatial (Holographic AirPods Pro+ Stage)
+     * keeping instruments, cinema effects, and gaming footsteps spacious with zero volume drop.
+     */
+    val SPATIAL_3D_MBC_BANDS: List<MbcBandSpec> = listOf(
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 180f,
+            attackTimeMs = 15f,
+            releaseTimeMs = 120f,
+            ratio = 1.35f,
+            thresholdDb = -8.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.0f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 2500f,
+            attackTimeMs = 10f,
+            releaseTimeMs = 90f,
+            ratio = 1.25f,
+            thresholdDb = -7.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.4f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 20000f,
+            attackTimeMs = 8f,
+            releaseTimeMs = 70f,
+            ratio = 1.30f,
+            thresholdDb = -6.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.5f
+        )
+    )
+
+    /**
+     * Clean, transparent multi-band leveling for AI Adaptive mode across speech, gaming, and music.
+     */
+    val AI_ADAPTIVE_MBC_BANDS: List<MbcBandSpec> = listOf(
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 180f,
+            attackTimeMs = 14f,
+            releaseTimeMs = 115f,
+            ratio = 1.4f,
+            thresholdDb = -9.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.3f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 2500f,
+            attackTimeMs = 9f,
+            releaseTimeMs = 85f,
+            ratio = 1.35f,
+            thresholdDb = -8.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.4f
+        ),
+        MbcBandSpec(
+            enabled = true,
+            cutoffFrequencyHz = 20000f,
+            attackTimeMs = 7f,
+            releaseTimeMs = 70f,
+            ratio = 1.30f,
+            thresholdDb = -7.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.3f
+        )
+    )
+
+    /**
+     * Velvety subwoofer Multi-Band Compressor for Sub-Bass 3D: controls deep 20-180 Hz energy with
+     * soft-knee 2.0:1 compression and +1.2 dB weight makeup while keeping vocals crystal clear.
+     */
+    val SUB_BASS_3D_MBC_BANDS: List<MbcBandSpec> = listOf(
         MbcBandSpec(
             enabled = true,
             cutoffFrequencyHz = 180f,
             attackTimeMs = 12f,
-            releaseTimeMs = 120f,
-            ratio = 2.2f,
-            thresholdDb = -18f,
-            kneeWidthDb = 6f
+            releaseTimeMs = 110f,
+            ratio = 2.0f,
+            thresholdDb = -10.0f,
+            kneeWidthDb = 8f,
+            postGainDb = 1.2f
         ),
         MbcBandSpec(
             enabled = true,
             cutoffFrequencyHz = 2500f,
             attackTimeMs = 8f,
             releaseTimeMs = 90f,
-            ratio = 1.8f,
-            thresholdDb = -16f,
-            kneeWidthDb = 6f
+            ratio = 1.4f,
+            thresholdDb = -8.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.5f
         ),
         MbcBandSpec(
             enabled = true,
             cutoffFrequencyHz = 20000f,
-            attackTimeMs = 5f,
+            attackTimeMs = 6f,
             releaseTimeMs = 70f,
-            ratio = 1.8f,
-            thresholdDb = -15f,
-            kneeWidthDb = 6f
+            ratio = 1.35f,
+            thresholdDb = -7.0f,
+            kneeWidthDb = 6f,
+            postGainDb = 0.4f
         )
     )
+
+    /**
+     * Default active 3-band Multi-Band Compressor reference (kept for compatibility with diagnostics/tests).
+     */
+    val DEFAULT_MBC_BANDS: List<MbcBandSpec> = SUB_BASS_3D_MBC_BANDS
 
     /**
      * Disabled Limiter spec used by Natural mode for a pure uncolored reference signal path.
@@ -159,6 +279,20 @@ object AuraDspTuning {
         releaseTimeMs = 60.0f,
         ratio = 1.0f,
         thresholdDb = 0.0f,
+        postGainDb = 0.0f
+    )
+
+    /**
+     * Soft peak protection automatically engaged in Natural mode ONLY when the user pushes manual
+     * sub-bass >= 8.0 dB so the 13 mm dynamic driver stays distortion-free.
+     */
+    val NATURAL_HIGH_BASS_LIMITER = LimiterSpec(
+        enabled = true,
+        linkGroup = 0,
+        attackTimeMs = 5.0f,
+        releaseTimeMs = 60.0f,
+        ratio = 4.0f,
+        thresholdDb = -1.5f,
         postGainDb = 0.0f
     )
 
@@ -176,9 +310,8 @@ object AuraDspTuning {
     )
 
     /**
-     * Dedicated DynamicsProcessing Limiter for Sub-Bass 3D (-3.0 dB threshold, 4:1 ratio,
-     * 5 ms attack, 60 ms release, 0 dB postGain) so deep sub-bass hits hard without clipping
-     * or distorting the 13 mm dynamic driver.
+     * Dedicated soft-knee DynamicsProcessing Limiter for Sub-Bass 3D (-2.5 dB threshold, 4:1 ratio,
+     * 5 ms attack, 60 ms release, 0 dB postGain) so deep velvety sub-bass hits hard with zero clipping.
      */
     val SUB_BASS_3D_LIMITER = LimiterSpec(
         enabled = true,
@@ -186,32 +319,45 @@ object AuraDspTuning {
         attackTimeMs = 5.0f,
         releaseTimeMs = 60.0f,
         ratio = 4.0f,
-        thresholdDb = -3.0f,
+        thresholdDb = -2.5f,
         postGainDb = 0.0f
     )
 
     /**
-     * Warm balanced clarity 10-band EQ curve for AI Adaptive.
-     * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
+     * AI Adaptive Speech / Gaming Focus endpoint (musicBlend = 0.0f):
+     * Tightens mud (125 Hz -1.5, 250 Hz -2.5) and elevates vocal/footstep clarity (1k +2.5, 2k +4.0, 4k +3.5).
      */
-    val AI_ADAPTIVE_EQ_GAINS_DB = floatArrayOf(
-        0.0f, 3.5f, 2.0f, 0.0f, 0.0f, 2.5f, 3.5f, 3.0f, 0.0f, 0.0f
+    val AI_SPEECH_GAMING_EQ_GAINS_DB = floatArrayOf(
+        0.0f, 0.0f, -1.5f, -2.5f, 0.0f, 2.5f, 4.0f, 3.5f, 0.0f, 0.0f
     )
 
     /**
-     * Deep chest-thump subwoofer + wide 3D stage 10-band EQ curve for Sub-Bass 3D.
+     * AI Adaptive Music / Media Richness endpoint (musicBlend = 1.0f):
+     * Warm punchy low end (62 Hz +4.5, 125 Hz +2.0) with silky highs (4k +3.5, 8k +4.5, 16k +4.0).
+     */
+    val AI_MUSIC_RICH_EQ_GAINS_DB = floatArrayOf(
+        0.0f, 4.5f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.5f, 4.5f, 4.0f
+    )
+
+    /**
+     * Calibrated default AI Adaptive curve (used when Visualizer is restricted or silent).
+     */
+    val AI_ADAPTIVE_EQ_GAINS_DB: FloatArray = calculateAiAdaptiveEqGainsDb(DEFAULT_AI_ADAPTIVE_BLEND)
+
+    /**
+     * Velvety subwoofer punch + AI anti-mud scoop + crisp vocal separation for Sub-Bass 3D.
      * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val SUB_BASS_3D_EQ_GAINS_DB = floatArrayOf(
-        9.5f, 8.5f, 3.5f, -3.5f, -1.0f, 1.5f, 3.5f, 4.5f, 6.0f, 5.0f
+        10.0f, 9.0f, 3.0f, -4.5f, -1.5f, 0.0f, 4.0f, 5.0f, 6.0f, 5.0f
     )
 
     /**
-     * Distinct wide air & vocal presence 10-band EQ curve for 3D Spatial mode.
+     * Holographic AirPods Pro+ wide spatial stage & vocal presence for 3D Spatial mode.
      * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val SPATIAL_3D_BASE_EQ_GAINS_DB = floatArrayOf(
-        2.0f, 2.5f, 0.0f, -2.0f, 0.0f, 0.0f, 3.0f, 4.5f, 6.0f, 5.5f
+        2.0f, 2.5f, 0.0f, -2.5f, 0.0f, 0.0f, 3.5f, 5.0f, 6.5f, 6.0f
     )
 
     private data class CurveAnchor(val percent: Int, val gains: FloatArray)
@@ -246,21 +392,36 @@ object AuraDspTuning {
     )
 
     /**
-     * Resolves the full real-time DSP profile for the active [soundMode] and slider intensities.
+     * Smoothly interpolates the AI Adaptive 10-band EQ curve between Speech/Gaming Focus (`0.0f`)
+     * and Music/Media Richness (`1.0f`).
+     */
+    fun calculateAiAdaptiveEqGainsDb(musicBlend: Float): FloatArray {
+        val t = musicBlend.coerceIn(0f, 1f)
+        return FloatArray(EQ_BAND_COUNT) { i ->
+            val speech = AI_SPEECH_GAMING_EQ_GAINS_DB[i]
+            val music = AI_MUSIC_RICH_EQ_GAINS_DB[i]
+            (speech + (music - speech) * t).coerceIn(MIN_EQ_GAIN_DB, MAX_EQ_GAIN_DB)
+        }
+    }
+
+    /**
+     * Resolves the full real-time DSP profile for the active [soundMode], slider intensities,
+     * and live damped [aiAdaptiveBlend] (`0.0f` Speech/Gaming <-> `1.0f` Music/Media).
      */
     fun resolveProfile(
         soundMode: SoundMode,
         subBassPercent: Int,
         surroundPercent: Int,
-        vocalPercent: Int
+        vocalPercent: Int,
+        aiAdaptiveBlend: Float = DEFAULT_AI_ADAPTIVE_BLEND
     ): AuraDspProfile {
         return when (soundMode) {
             SoundMode.AI_ADAPTIVE -> AuraDspProfile(
                 soundMode = SoundMode.AI_ADAPTIVE,
-                preEqGainsDb = AI_ADAPTIVE_EQ_GAINS_DB.copyOf(),
+                preEqGainsDb = calculateAiAdaptiveEqGainsDb(aiAdaptiveBlend),
                 preEqEnabled = true,
-                mbcEnabled = false,
-                mbcBands = DEFAULT_MBC_BANDS,
+                mbcEnabled = true,
+                mbcBands = AI_ADAPTIVE_MBC_BANDS,
                 limiter = DEFAULT_LIMITER,
                 virtualizerStrength = AI_ADAPTIVE_VIRTUALIZER_STRENGTH
             )
@@ -269,8 +430,8 @@ object AuraDspTuning {
                 soundMode = SoundMode.SUB_BASS_3D,
                 preEqGainsDb = SUB_BASS_3D_EQ_GAINS_DB.copyOf(),
                 preEqEnabled = true,
-                mbcEnabled = false,
-                mbcBands = DEFAULT_MBC_BANDS,
+                mbcEnabled = true,
+                mbcBands = SUB_BASS_3D_MBC_BANDS,
                 limiter = SUB_BASS_3D_LIMITER,
                 virtualizerStrength = SPATIAL_CINEMA_VIRTUALIZER_STRENGTH
             )
@@ -279,8 +440,8 @@ object AuraDspTuning {
                 soundMode = SoundMode.SPATIAL_3D,
                 preEqGainsDb = SPATIAL_3D_BASE_EQ_GAINS_DB.copyOf(),
                 preEqEnabled = true,
-                mbcEnabled = false,
-                mbcBands = DEFAULT_MBC_BANDS,
+                mbcEnabled = true,
+                mbcBands = SPATIAL_3D_MBC_BANDS,
                 limiter = DEFAULT_LIMITER,
                 virtualizerStrength = SPATIAL_CINEMA_VIRTUALIZER_STRENGTH
             )
@@ -292,13 +453,19 @@ object AuraDspTuning {
                     vocalPercent = vocalPercent
                 )
                 val virtualizerStrength = calculateVirtualizerStrength(surroundPercent)
+                val peakSubBassDb = maxOf(eqGains[BAND_32_HZ], eqGains[BAND_64_HZ])
+                val naturalLimiter = if (peakSubBassDb >= NATURAL_HIGH_BASS_LIMITER_TRIGGER_DB) {
+                    NATURAL_HIGH_BASS_LIMITER
+                } else {
+                    LIMITER_OFF
+                }
                 AuraDspProfile(
                     soundMode = SoundMode.NATURAL,
                     preEqGainsDb = eqGains,
                     preEqEnabled = true,
                     mbcEnabled = false,
-                    mbcBands = DEFAULT_MBC_BANDS,
-                    limiter = LIMITER_OFF,
+                    mbcBands = UNITY_MBC_BANDS,
+                    limiter = naturalLimiter,
                     virtualizerStrength = virtualizerStrength
                 )
             }
