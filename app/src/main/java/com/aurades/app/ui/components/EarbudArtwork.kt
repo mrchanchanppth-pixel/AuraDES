@@ -1,5 +1,6 @@
 package com.aurades.app.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -11,21 +12,22 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,15 +35,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.aurades.app.data.SoundMode
 import com.aurades.app.ui.theme.IosColors
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -601,19 +606,94 @@ data class EarbudStageMotionSpec(
 }
 
 /**
- * Screen 3 Hero: Live symmetrical dual-earbud 3D studio showcase with spring-animated
- * `graphicsLayer` transforms and monochrome frosted silver acoustic waves reacting to [soundMode].
+ * Pure, unit-testable 3D orbital swirl pose solver for the 1.2-second mode-switch animation where
+ * Left and Right Monster Aura fit D02 earbuds orbit gracefully around each other in 3D depth space.
+ */
+@Immutable
+data class EarbudOrbitPose(
+    val translationXDp: Float,
+    val translationYDp: Float,
+    val depthScale: Float,
+    val rotationXDeg: Float,
+    val rotationYDeg: Float,
+    val rotationZDeg: Float,
+    val alpha: Float,
+    val zIndex: Float
+) {
+    companion object {
+        const val ORBIT_DURATION_MS = 1200
+
+        fun compute(
+            progress: Float,
+            isRight: Boolean,
+            restHalfSpanDp: Float = 52f
+        ): EarbudOrbitPose {
+            val p = progress.coerceIn(0f, 1f)
+            val sign = if (isRight) 1f else -1f
+            val envelope = sin(PI * p).toFloat()
+            val theta = 2.0 * PI * p
+            val cosTheta = cos(theta).toFloat()
+            val sinTheta = sin(theta).toFloat()
+
+            // Smooth 360-degree 3D elliptical orbital sweep returning cleanly to resting L/R slots
+            val xDp = sign * restHalfSpanDp * cosTheta
+            val zDepth = -sign * sinTheta // +1 foreground close to camera, -1 far behind
+            val yDp = 15f * zDepth * envelope
+            val depthScale = 1f + 0.22f * zDepth * envelope
+            val rotY = 38f * zDepth * envelope
+            val rotX = 16f * zDepth * envelope
+            val rotZ = -sign * 14f * sinTheta * envelope
+            val alpha = (0.82f + 0.18f * ((zDepth + 1f) * 0.5f) * envelope + (1f - envelope) * 0.18f)
+                .coerceIn(0.82f, 1f)
+            val zIndex = if (zDepth >= 0f) 2f else 1f
+
+            return EarbudOrbitPose(
+                translationXDp = xDp,
+                translationYDp = yDp,
+                depthScale = depthScale,
+                rotationXDeg = rotX,
+                rotationYDeg = rotY,
+                rotationZDeg = rotZ,
+                alpha = alpha,
+                zIndex = zIndex
+            )
+        }
+    }
+}
+
+/**
+ * Screen 3 Hero: Interactive 3D orbiting Monster Aura fit D02 dual-earbud showcase with:
+ * - Natural angled resting/floating posture facing inward toward each other
+ * - Fluid 1.2-second 3D orbital swirl on SoundMode switch (full graphicsLayer 3D depth + z-sorting)
+ * - Continuous gentle levitation & live stereo frequency wave arcs flowing between Left & Right
  */
 @Composable
 fun DualEarbudStageHero(
     soundMode: SoundMode,
     modifier: Modifier = Modifier,
-    stageHeight: Dp = 208.dp
+    stageHeight: Dp = 220.dp
 ) {
     val density = LocalDensity.current.density
     val spec = EarbudStageMotionSpec.forMode(soundMode)
 
-    // Smooth spring physics between modes
+    // 1.2-second 3D Orbital Swirl triggered whenever user switches SoundMode
+    val orbitProgress = remember { Animatable(0f) }
+    var lastMode by remember { mutableStateOf(soundMode) }
+    LaunchedEffect(soundMode) {
+        if (soundMode != lastMode) {
+            lastMode = soundMode
+            orbitProgress.snapTo(0f)
+            orbitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = EarbudOrbitPose.ORBIT_DURATION_MS,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
+    }
+
+    // Smooth spring physics between mode postures
     val motionSpring = spring<Float>(
         dampingRatio = 0.72f,
         stiffness = Spring.StiffnessLow
@@ -634,8 +714,8 @@ fun DualEarbudStageHero(
         label = "dualEarbudSeparation"
     )
 
-    // Cross-fade weights for each mode's monochrome acoustic wave canvas
-    val waveCrossfadeSpec = tween<Float>(durationMillis = 360, easing = FastOutSlowInEasing)
+    // Cross-fade weights for each mode's acoustic waves
+    val waveCrossfadeSpec = tween<Float>(durationMillis = 380, easing = FastOutSlowInEasing)
     val naturalWeight by animateFloatAsState(
         targetValue = if (soundMode == SoundMode.NATURAL) 1f else 0f,
         animationSpec = waveCrossfadeSpec,
@@ -659,15 +739,26 @@ fun DualEarbudStageHero(
 
     val infinite = rememberInfiniteTransition(label = "dualEarbudAcousticStage")
 
-    // Gentle vertical hover shared softly across modes
-    val floatDp by infinite.animateFloat(
-        initialValue = -3.2f,
-        targetValue = 3.2f,
+    // Continuous smooth harmonic phase for idle levitation & stereo wave travel
+    val levitationPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "dualFloatY"
+        label = "idleLevitationPhase"
+    )
+
+    // Continuous fast traveling stereo wave clock
+    val stereoWavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1650, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "stereoWavePhase"
     )
 
     // Natural: calm breathing ring
@@ -686,7 +777,7 @@ fun DualEarbudStageHero(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            animation = tween(durationMillis = 2500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "spatialRingProgress"
@@ -724,7 +815,21 @@ fun DualEarbudStageHero(
         inv * inv * inv
     }
     val subBassDelta = -0.03f + 0.08f * kickEnvelope
-    val liveScale = animatedBaseScale + (aiWeight * aiMicroDelta) + (subBassWeight * subBassDelta)
+    val liveModeScale = animatedBaseScale + (aiWeight * aiMicroDelta) + (subBassWeight * subBassDelta)
+
+    val currentOrbitProgress = orbitProgress.value
+    val orbitEnvelope = sin(PI * currentOrbitProgress).toFloat()
+    val restHalfSpanDp = 50f + animatedSeparationDp
+    val leftOrbit = EarbudOrbitPose.compute(currentOrbitProgress, isRight = false, restHalfSpanDp = restHalfSpanDp)
+    val rightOrbit = EarbudOrbitPose.compute(currentOrbitProgress, isRight = true, restHalfSpanDp = restHalfSpanDp)
+
+    // Gentle opposing-phase zero-gravity levitation & subtle tilt at all times
+    val idleFloatLeftDp = 4.2f * sin(levitationPhase)
+    val idleFloatRightDp = 4.2f * sin(levitationPhase + 1.05f)
+    val idleTiltXLeft = 3.2f * cos(levitationPhase)
+    val idleTiltXRight = 3.2f * cos(levitationPhase + 1.05f)
+    val idleTiltZLeft = 1.8f * sin(levitationPhase)
+    val idleTiltZRight = -1.8f * sin(levitationPhase + 1.05f)
 
     Box(
         modifier = modifier
@@ -732,29 +837,48 @@ fun DualEarbudStageHero(
             .height(stageHeight),
         contentAlignment = Alignment.Center
     ) {
-        // Layer 1: Monochrome Frosted Silver Studio Glow & Mode-Reactive Acoustic Waves
+        // Layer 1: Monochrome Studio Halo, Live Stereo Frequency Waves (L <-> R), & Mode Acoustics
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val maxRadius = minOf(size.width * 0.46f, size.height * 0.49f)
 
-            // Studio monochrome radial backdrop aura (zero neon tinting)
-            val baseGlowAlpha = 0.13f +
+            // Studio monochrome radial backdrop glow (zero neon tinting)
+            val baseGlowAlpha = 0.14f +
                 naturalWeight * (0.05f * calmBreath) +
-                subBassWeight * (0.10f * kickEnvelope)
+                subBassWeight * (0.11f * kickEnvelope) +
+                orbitEnvelope * 0.07f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         Color.White.copy(alpha = baseGlowAlpha),
-                        Color(0xFFC8C8D0).copy(alpha = baseGlowAlpha * 0.36f),
+                        Color(0xFFC8C8D2).copy(alpha = baseGlowAlpha * 0.38f),
                         Color.Transparent
                     ),
                     center = Offset(cx, cy),
-                    radius = maxRadius * (1.02f + subBassWeight * 0.10f * kickEnvelope)
+                    radius = maxRadius * (1.06f + subBassWeight * 0.12f * kickEnvelope)
                 ),
-                radius = maxRadius * 1.15f,
+                radius = maxRadius * 1.18f,
                 center = Offset(cx, cy)
             )
+
+            // Sleek 3D orbital swirl trail arc visible during the 1.2s mode-switch orbit
+            if (orbitEnvelope > 0.01f) {
+                val trailRx = (restHalfSpanDp + 16f).dp.toPx()
+                val trailRy = 34.dp.toPx()
+                drawOval(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.06f * orbitEnvelope),
+                            Color.White.copy(alpha = 0.30f * orbitEnvelope),
+                            Color.White.copy(alpha = 0.06f * orbitEnvelope)
+                        )
+                    ),
+                    topLeft = Offset(cx - trailRx, cy - trailRy),
+                    size = Size(trailRx * 2f, trailRy * 2f),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
 
             // 1. Natural: calm, slow breathing frosted glow ring
             if (naturalWeight > 0.01f) {
@@ -782,10 +906,10 @@ fun DualEarbudStageHero(
                     (spatialProgress + 0.666f) % 1f
                 )
                 for (phase in phases) {
-                    val rx = maxRadius * (0.48f + 0.68f * phase)
-                    val ry = maxRadius * (0.36f + 0.54f * phase)
+                    val rx = maxRadius * (0.48f + 0.72f * phase)
+                    val ry = maxRadius * (0.36f + 0.56f * phase)
                     val fade = (1f - phase) * (1f - phase)
-                    val alpha = (fade * 0.36f * spatialWeight).coerceIn(0f, 0.40f)
+                    val alpha = (fade * 0.38f * spatialWeight).coerceIn(0f, 0.42f)
                     if (alpha > 0.005f) {
                         drawOval(
                             color = Color.White.copy(alpha = alpha * 0.35f),
@@ -801,11 +925,10 @@ fun DualEarbudStageHero(
                         )
                     }
                 }
-                // Subtle horizontal 3D orbital perspective ring
-                val orbitRx = maxRadius * 0.96f
-                val orbitRy = maxRadius * 0.28f
+                val orbitRx = maxRadius * 0.98f
+                val orbitRy = maxRadius * 0.30f
                 drawOval(
-                    color = Color.White.copy(alpha = 0.14f * spatialWeight),
+                    color = Color.White.copy(alpha = 0.15f * spatialWeight),
                     topLeft = Offset(cx - orbitRx, cy - orbitRy + 12.dp.toPx()),
                     size = Size(orbitRx * 2f, orbitRy * 2f),
                     style = Stroke(width = 1.dp.toPx())
@@ -817,13 +940,12 @@ fun DualEarbudStageHero(
                 val arcCount = 4
                 for (i in 0 until arcCount) {
                     val harmonic = 0.5f + 0.5f * sin(aiPhase + i * 0.95f)
-                    val radius = maxRadius * (0.56f + i * 0.14f)
-                    val sweep = (36f + 34f * harmonic)
+                    val radius = maxRadius * (0.58f + i * 0.14f)
+                    val sweep = 36f + 34f * harmonic
                     val alpha = ((0.34f - i * 0.06f) * (0.65f + 0.35f * harmonic) * aiWeight)
                         .coerceIn(0f, 0.38f)
                     val strokeW = (2.1f - i * 0.25f).dp.toPx()
 
-                    // Left arc
                     drawArc(
                         color = Color.White.copy(alpha = alpha),
                         startAngle = 180f - sweep / 2f,
@@ -833,7 +955,6 @@ fun DualEarbudStageHero(
                         size = Size(radius * 2f, radius * 1.76f),
                         style = Stroke(width = strokeW, cap = StrokeCap.Round)
                     )
-                    // Right arc
                     drawArc(
                         color = Color.White.copy(alpha = alpha),
                         startAngle = -sweep / 2f,
@@ -851,25 +972,22 @@ fun DualEarbudStageHero(
                 val waves = floatArrayOf(bassProgress, (bassProgress + 0.5f) % 1f)
                 for (wave in waves) {
                     val eased = 1f - (1f - wave) * (1f - wave)
-                    val r = maxRadius * (0.40f + 0.72f * eased)
+                    val r = maxRadius * (0.40f + 0.74f * eased)
                     val fade = (1f - wave) * (1f - wave)
-                    val coreAlpha = (fade * 0.40f * subBassWeight).coerceIn(0f, 0.44f)
+                    val coreAlpha = (fade * 0.42f * subBassWeight).coerceIn(0f, 0.46f)
                     if (coreAlpha > 0.005f) {
-                        // Thick layered pressure halo
                         drawCircle(
                             color = Color.White.copy(alpha = coreAlpha * 0.28f),
                             radius = r,
                             center = Offset(cx, cy),
-                            style = Stroke(width = (9.5f - 4f * wave).dp.toPx())
+                            style = Stroke(width = (10f - 4f * wave).dp.toPx())
                         )
-                        // Mid pressure band
                         drawCircle(
                             color = Color(0xFFDCDCE2).copy(alpha = coreAlpha * 0.65f),
                             radius = r,
                             center = Offset(cx, cy),
                             style = Stroke(width = (3.4f - 1.2f * wave).dp.toPx())
                         )
-                        // Sharp monochrome acoustic wavefront crest
                         drawCircle(
                             color = Color.White.copy(alpha = coreAlpha),
                             radius = r + 1.5.dp.toPx(),
@@ -879,67 +997,169 @@ fun DualEarbudStageHero(
                     }
                 }
             }
+
+            // Live Stereo Frequency Wave Arcs flowing dynamically back & forth between Left & Right earbuds
+            drawStereoFrequencyWaveBridge(
+                center = Offset(cx, cy - 14.dp.toPx()),
+                halfSpanPx = (restHalfSpanDp + 6f).dp.toPx(),
+                wavePhase = stereoWavePhase,
+                naturalWeight = naturalWeight,
+                spatialWeight = spatialWeight,
+                aiWeight = aiWeight,
+                subBassWeight = subBassWeight,
+                calmBreath = calmBreath,
+                kickEnvelope = kickEnvelope
+            )
         }
 
-        // Layer 2: Symmetrical Left & Right 3D Studio Earbuds with independent graphicsLayer physics
-        val floatPx = floatDp * density
-        val sepPx = animatedSeparationDp * density
+        // Layer 2: Angled Symmetrical Monster Aura fit D02 Earbuds with full 3D orbital graphicsLayer
+        // Resting diagonal inward angle: Left tilts -16 deg, Right tilts +16 deg
+        val leftScale = liveModeScale * leftOrbit.depthScale
+        val rightScale = liveModeScale * rightOrbit.depthScale
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Left Earbud
+        Canvas(
+            modifier = Modifier
+                .zIndex(leftOrbit.zIndex)
+                .size(width = 96.dp, height = 142.dp)
+                .graphicsLayer {
+                    cameraDistance = 12f * density
+                    scaleX = leftScale
+                    scaleY = leftScale
+                    translationX = leftOrbit.translationXDp * density
+                    translationY = (leftOrbit.translationYDp + idleFloatLeftDp) * density
+                    rotationX = leftOrbit.rotationXDeg + idleTiltXLeft
+                    rotationY = animatedRotationY + leftOrbit.rotationYDeg
+                    rotationZ = -16f + leftOrbit.rotationZDeg + idleTiltZLeft
+                    alpha = leftOrbit.alpha
+                }
         ) {
-            // Left Earbud
-            Canvas(
-                modifier = Modifier
-                    .size(width = 92.dp, height = 138.dp)
-                    .graphicsLayer {
-                        cameraDistance = 12f * density
-                        scaleX = liveScale
-                        scaleY = liveScale
-                        rotationY = animatedRotationY
-                        translationX = -sepPx
-                        translationY = floatPx
-                    }
-            ) {
-                drawStudioEarbud(
-                    center = Offset(size.width * 0.52f, size.height * 0.49f),
-                    unitScale = size.height / 138.dp.toPx(),
-                    isRight = false
-                )
-            }
+            drawStudioEarbud(
+                center = Offset(size.width * 0.50f, size.height * 0.49f),
+                unitScale = size.height / 140.dp.toPx(),
+                isRight = false
+            )
+        }
 
-            // Right Earbud (true symmetrical mirror)
-            Canvas(
-                modifier = Modifier
-                    .size(width = 92.dp, height = 138.dp)
-                    .graphicsLayer {
-                        cameraDistance = 12f * density
-                        scaleX = liveScale
-                        scaleY = liveScale
-                        rotationY = -animatedRotationY
-                        translationX = sepPx
-                        translationY = floatPx
-                    }
-            ) {
-                drawStudioEarbud(
-                    center = Offset(size.width * 0.48f, size.height * 0.49f),
-                    unitScale = size.height / 138.dp.toPx(),
-                    isRight = true
-                )
-            }
+        // Right Earbud (true symmetrical mirror)
+        Canvas(
+            modifier = Modifier
+                .zIndex(rightOrbit.zIndex)
+                .size(width = 96.dp, height = 142.dp)
+                .graphicsLayer {
+                    cameraDistance = 12f * density
+                    scaleX = rightScale
+                    scaleY = rightScale
+                    translationX = rightOrbit.translationXDp * density
+                    translationY = (rightOrbit.translationYDp + idleFloatRightDp) * density
+                    rotationX = rightOrbit.rotationXDeg + idleTiltXRight
+                    rotationY = -animatedRotationY + rightOrbit.rotationYDeg
+                    rotationZ = 16f + rightOrbit.rotationZDeg + idleTiltZRight
+                    alpha = rightOrbit.alpha
+                }
+        ) {
+            drawStudioEarbud(
+                center = Offset(size.width * 0.50f, size.height * 0.49f),
+                unitScale = size.height / 140.dp.toPx(),
+                isRight = true
+            )
         }
     }
 }
 
 /**
- * Symmetrical studio dual-earbud emblem used on the Apple-style animated launch splash screen.
+ * Draws live bidirectional Hann-windowed stereo frequency wave ribbons flowing dynamically between
+ * the Left and Right earbud acoustic ports, scaling amplitude & complexity with the active SoundMode.
+ */
+private fun DrawScope.drawStereoFrequencyWaveBridge(
+    center: Offset,
+    halfSpanPx: Float,
+    wavePhase: Float,
+    naturalWeight: Float,
+    spatialWeight: Float,
+    aiWeight: Float,
+    subBassWeight: Float,
+    calmBreath: Float,
+    kickEnvelope: Float
+) {
+    val startX = center.x - halfSpanPx
+    val span = halfSpanPx * 2f
+    val steps = 48
+
+    // Mode-blended wave dynamics
+    val amplitudePx = (
+        naturalWeight * (5.5f + 2.5f * calmBreath) +
+            spatialWeight * 11.5f +
+            aiWeight * 13.5f +
+            subBassWeight * (10.5f + 10.5f * kickEnvelope)
+        ).dp.toPx()
+
+    val cycles = naturalWeight * 1.4f +
+        spatialWeight * 2.2f +
+        aiWeight * 3.0f +
+        subBassWeight * 1.6f
+
+    val baseAlpha = (
+        naturalWeight * (0.20f + 0.08f * calmBreath) +
+            spatialWeight * 0.34f +
+            aiWeight * 0.38f +
+            subBassWeight * (0.30f + 0.22f * kickEnvelope)
+        ).coerceIn(0.14f, 0.54f)
+
+    val strandCount = 3
+    val strandBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color.Transparent,
+            Color.White.copy(alpha = baseAlpha * 0.85f),
+            Color.White.copy(alpha = baseAlpha),
+            Color.White.copy(alpha = baseAlpha * 0.85f),
+            Color.Transparent
+        ),
+        startX = startX,
+        endX = startX + span
+    )
+
+    for (strand in 0 until strandCount) {
+        val direction = if (strand == 1) -1f else 1f // strand 0 & 2 travel L->R, strand 1 travels R->L
+        val strandScale = when (strand) {
+            0 -> 1.0f
+            1 -> 0.72f * (1f - naturalWeight * 0.55f)
+            else -> 0.48f * (1f - naturalWeight * 0.65f)
+        }
+        val strandFreq = cycles * (1f + strand * 0.38f)
+        val phaseShift = strand * 1.45f
+        val strokeW = (
+            (if (strand == 0) 1.75f else 1.15f) +
+                subBassWeight * (if (strand == 0) 1.3f * kickEnvelope else 0.5f)
+            ).dp.toPx()
+
+        val path = Path()
+        for (i in 0..steps) {
+            val u = i.toFloat() / steps.toFloat()
+            val x = startX + span * u
+            val window = sin(PI * u).toFloat()
+            val yWave = sin(u * strandFreq * 2.0 * PI + direction * wavePhase + phaseShift).toFloat()
+            val y = center.y + yWave * amplitudePx * strandScale * window
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+
+        drawPath(
+            path = path,
+            brush = strandBrush,
+            alpha = if (strand == 0) 1f else 0.68f,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * Symmetrical angled studio dual-earbud emblem used on the Apple-style animated launch splash screen.
  */
 @Composable
 fun DualEarbudSplashEmblem(
     modifier: Modifier = Modifier,
-    width: Dp = 154.dp,
-    height: Dp = 112.dp
+    width: Dp = 160.dp,
+    height: Dp = 116.dp
 ) {
     Canvas(modifier = modifier.size(width = width, height = height)) {
         val cx = size.width / 2f
@@ -961,16 +1181,22 @@ fun DualEarbudSplashEmblem(
             center = Offset(cx, cy)
         )
 
-        drawStudioEarbud(
-            center = Offset(cx - 32.dp.toPx() * unitScale, cy + 1.dp.toPx()),
-            unitScale = unitScale,
-            isRight = false
-        )
-        drawStudioEarbud(
-            center = Offset(cx + 32.dp.toPx() * unitScale, cy + 1.dp.toPx()),
-            unitScale = unitScale,
-            isRight = true
-        )
+        val leftCenter = Offset(cx - 34.dp.toPx() * unitScale, cy + 1.dp.toPx())
+        rotate(degrees = -15f, pivot = leftCenter) {
+            drawStudioEarbud(
+                center = leftCenter,
+                unitScale = unitScale,
+                isRight = false
+            )
+        }
+        val rightCenter = Offset(cx + 34.dp.toPx() * unitScale, cy + 1.dp.toPx())
+        rotate(degrees = 15f, pivot = rightCenter) {
+            drawStudioEarbud(
+                center = rightCenter,
+                unitScale = unitScale,
+                isRight = true
+            )
+        }
     }
 }
 

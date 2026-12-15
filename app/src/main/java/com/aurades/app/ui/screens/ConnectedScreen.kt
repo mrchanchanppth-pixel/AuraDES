@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.SoundMode
 import com.aurades.app.ui.components.DualEarbudStageHero
+import com.aurades.app.ui.components.IosAmbientGlassBackdrop
 import com.aurades.app.ui.components.IosBatteryIndicator
 import com.aurades.app.ui.components.IosFrostedSoundModeSlider
 import com.aurades.app.ui.components.IosGroupedCard
@@ -87,13 +88,20 @@ fun ConnectedScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showForgetDialog by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(IosColors.PureBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
+        // Subtle monochrome ambient studio glow behind the 3D earbuds & frosted glass cards
+        IosAmbientGlassBackdrop(glowCenterYFraction = 0.22f, glowIntensity = 1.0f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         // Native iOS Push Top Bar: "< AuraPod" | "Aura fit D02" | Gear Icon
         IosNavigationBar(
             title = uiState.deviceName,
@@ -402,6 +410,7 @@ fun ConnectedScreen(
             }
 
             Spacer(modifier = Modifier.height(30.dp))
+        }
         }
     }
 

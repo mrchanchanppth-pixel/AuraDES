@@ -2,6 +2,7 @@ package com.aurades.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import com.aurades.app.data.MicBoostMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.ui.components.IosAmbientGlassBackdrop
 import com.aurades.app.ui.components.IosCheckmarkOptionRow
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
@@ -247,29 +249,36 @@ private fun TuningSubPageScaffold(
     onBack: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(IosColors.PureBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        IosNavigationBar(
-            title = title,
-            backLabel = backLabel,
-            onBack = onBack,
-            showBottomDivider = true
-        )
+        IosAmbientGlassBackdrop(glowCenterYFraction = 0.16f, glowIntensity = 0.78f)
 
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Spacer(modifier = Modifier.height(22.dp))
-            content()
-            Spacer(modifier = Modifier.height(34.dp))
+            IosNavigationBar(
+                title = title,
+                backLabel = backLabel,
+                onBack = onBack,
+                showBottomDivider = true
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+            ) {
+                Spacer(modifier = Modifier.height(22.dp))
+                content()
+                Spacer(modifier = Modifier.height(34.dp))
+            }
         }
     }
 }

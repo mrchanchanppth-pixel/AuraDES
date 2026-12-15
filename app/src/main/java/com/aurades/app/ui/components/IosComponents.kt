@@ -16,6 +16,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,13 +49,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -68,6 +72,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -170,21 +176,86 @@ fun IosSectionFooter(
     )
 }
 
+/**
+ * Subtle monochrome radial studio backdrop drawn over pure OLED `#000000` so translucent
+ * iOS frosted glassmorphism cards and specular top borders visibly catch depth and light.
+ */
+@Composable
+fun IosAmbientGlassBackdrop(
+    modifier: Modifier = Modifier,
+    glowCenterYFraction: Float = 0.21f,
+    glowIntensity: Float = 1f
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val primaryCenter = Offset(w * 0.50f, h * glowCenterYFraction)
+        val secondaryCenter = Offset(w * 0.50f, h * (glowCenterYFraction + 0.36f))
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    IosColors.AmbientBackdropGlow.copy(alpha = 0.24f * glowIntensity),
+                    Color(0xFF4A4D58).copy(alpha = 0.11f * glowIntensity),
+                    Color.Transparent
+                ),
+                center = primaryCenter,
+                radius = w * 0.84f
+            ),
+            radius = w * 0.84f,
+            center = primaryCenter
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF5A6070).copy(alpha = 0.10f * glowIntensity),
+                    Color.Transparent
+                ),
+                center = secondaryCenter,
+                radius = w * 0.80f
+            ),
+            radius = w * 0.80f,
+            center = secondaryCenter
+        )
+    }
+}
+
+/**
+ * True Apple iOS Dark Glassmorphism grouped card with layered translucent dark-frost vertical
+ * gradient fill (0.42f -> 0.58f) and crisp 1dp specular top-to-bottom glass rim border.
+ */
 @Composable
 fun IosGroupedCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val palette = LocalAuraPalette.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = palette.card,
-        border = BorderStroke(0.6.dp, IosColors.SubtleBorder.copy(alpha = 0.7f))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-    }
+    val shape = RoundedCornerShape(cornerRadius)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        IosColors.GlassCardTop.copy(alpha = 0.42f),
+                        IosColors.GlassCardBottom.copy(alpha = 0.58f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        IosColors.GlassBorderTop,
+                        IosColors.GlassBorderBottom
+                    )
+                ),
+                shape = shape
+            ),
+        content = content
+    )
 }
 
 @Composable
@@ -194,8 +265,8 @@ fun IosHairlineDivider(
 ) {
     HorizontalDivider(
         modifier = modifier.padding(start = startIndent),
-        thickness = 0.6.dp,
-        color = IosColors.Divider
+        thickness = 0.5.dp,
+        color = IosColors.GlassDivider
     )
 }
 
@@ -947,6 +1018,30 @@ fun IosBackButton(
     }
 }
 
+/**
+ * Pure, unit-testable math helpers for [IosSlider].
+ */
+object IosSliderMath {
+    fun valueToFraction(value: Float, valueRange: ClosedFloatingPointRange<Float>): Float {
+        val span = valueRange.endInclusive - valueRange.start
+        if (span <= 0f) return 0f
+        return ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    }
+
+    fun fractionToValue(fraction: Float, valueRange: ClosedFloatingPointRange<Float>): Float {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val span = valueRange.endInclusive - valueRange.start
+        if (span <= 0f) return valueRange.start
+        return (valueRange.start + span * clamped).coerceIn(valueRange.start, valueRange.endInclusive)
+    }
+}
+
+/**
+ * Pure native Apple iOS Control Center / Settings Capsule Slider:
+ * - Smooth 6dp rounded pill track (#0A84FF active fill, White @ 16% inactive track)
+ * - Clean 22dp circular glossy white thumb with 4dp elevation shadow & 1.12f spring drag scale
+ * - Zero Material3 vertical bar thumbs or tick clutter
+ */
 @Composable
 fun IosSlider(
     value: Float,
@@ -955,15 +1050,119 @@ fun IosSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..100f
 ) {
     val accent = LocalAuraPalette.current.accent
-    Slider(
-        value = value,
-        onValueChange = onValueChange,
-        valueRange = valueRange,
-        modifier = modifier.fillMaxWidth(),
-        colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = accent,
-            inactiveTrackColor = IosColors.SegmentedThumb
-        )
+    val density = LocalDensity.current
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestValueRange by rememberUpdatedState(valueRange)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    val isInteracting = isPressed || isDragging
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isInteracting) 1.12f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = 0.65f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "iosCapsuleSliderThumbScale"
     )
+
+    val thumbDiameter = 22.dp
+    val trackHeight = 6.dp
+    val fraction = IosSliderMath.valueToFraction(value, valueRange)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val totalWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val thumbDiameterPx = with(density) { thumbDiameter.toPx() }
+        val thumbRadiusPx = thumbDiameterPx / 2f
+        val usableWidthPx = (totalWidthPx - thumbDiameterPx).coerceAtLeast(1f)
+
+        fun emitFromTouchX(touchX: Float) {
+            val rawFraction = ((touchX - thumbRadiusPx) / usableWidthPx).coerceIn(0f, 1f)
+            latestOnValueChange(IosSliderMath.fractionToValue(rawFraction, latestValueRange))
+        }
+
+        val thumbOffsetX = with(density) { (usableWidthPx * fraction).toDp() }
+        val activeFillWidth = with(density) { (thumbRadiusPx + usableWidthPx * fraction).toDp() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(usableWidthPx) {
+                    detectTapGestures(
+                        onPress = { offset ->
+                            isPressed = true
+                            emitFromTouchX(offset.x)
+                            tryAwaitRelease()
+                            isPressed = false
+                        }
+                    )
+                }
+                .pointerInput(usableWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            emitFromTouchX(offset.x)
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            emitFromTouchX(change.position.x)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Smooth 6dp rounded pill track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(activeFillWidth)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
+
+            // Clean 22dp circular glossy white thumb with 4dp elevation shadow & 1.12f drag scale
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffsetX)
+                    .size(thumbDiameter)
+                    .scale(thumbScale)
+                    .shadow(
+                        elevation = if (isInteracting) 6.dp else 4.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White,
+                                Color(0xFFF2F2F7)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.9f),
+                        shape = CircleShape
+                    )
+            )
+        }
+    }
 }

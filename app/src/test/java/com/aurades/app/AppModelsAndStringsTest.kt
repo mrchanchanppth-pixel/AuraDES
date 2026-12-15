@@ -8,7 +8,9 @@ import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.ui.components.EarbudOrbitPose
 import com.aurades.app.ui.components.EarbudStageMotionSpec
+import com.aurades.app.ui.components.IosSliderMath
 import com.aurades.app.ui.i18n.EnglishStrings
 import com.aurades.app.ui.i18n.KhmerStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
@@ -135,5 +137,61 @@ class AppModelsAndStringsTest {
         assertTrue("Sub-Bass 3D pulse span must exceed AI Adaptive micro-pulse",
             (subBass.pulseMaxScale - subBass.pulseMinScale) > (ai.pulseMaxScale - ai.pulseMinScale)
         )
+    }
+
+    @Test
+    fun earbudOrbitPose_startsAndEndsSeamlesslyAndDepthSortsDuring3dSwirl() {
+        val leftStart = EarbudOrbitPose.compute(0f, isRight = false, restHalfSpanDp = 52f)
+        val rightStart = EarbudOrbitPose.compute(0f, isRight = true, restHalfSpanDp = 52f)
+        assertEquals(-52f, leftStart.translationXDp, 0.01f)
+        assertEquals(52f, rightStart.translationXDp, 0.01f)
+        assertEquals(1f, leftStart.depthScale, 0.001f)
+        assertEquals(1f, rightStart.depthScale, 0.001f)
+        assertEquals(0f, leftStart.rotationYDeg, 0.001f)
+
+        // At quarter-orbit (progress = 0.25), Left sweeps foreground in front of Right
+        val leftQuarter = EarbudOrbitPose.compute(0.25f, isRight = false, restHalfSpanDp = 52f)
+        val rightQuarter = EarbudOrbitPose.compute(0.25f, isRight = true, restHalfSpanDp = 52f)
+        assertEquals(0f, leftQuarter.translationXDp, 0.01f)
+        assertEquals(0f, rightQuarter.translationXDp, 0.01f)
+        assertTrue("Foreground Left bud must scale larger than Right", leftQuarter.depthScale > rightQuarter.depthScale)
+        assertTrue("Foreground Left bud must depth-sort in front of Right", leftQuarter.zIndex > rightQuarter.zIndex)
+
+        // At three-quarter orbit (progress = 0.75), Right sweeps foreground in front of Left
+        val leftThreeQuarter = EarbudOrbitPose.compute(0.75f, isRight = false, restHalfSpanDp = 52f)
+        val rightThreeQuarter = EarbudOrbitPose.compute(0.75f, isRight = true, restHalfSpanDp = 52f)
+        assertTrue("Foreground Right bud must scale larger than Left", rightThreeQuarter.depthScale > leftThreeQuarter.depthScale)
+        assertTrue("Foreground Right bud must depth-sort in front of Left", rightThreeQuarter.zIndex > leftThreeQuarter.zIndex)
+
+        // At progress = 1.0, both settle back seamlessly to resting slots
+        val leftEnd = EarbudOrbitPose.compute(1f, isRight = false, restHalfSpanDp = 52f)
+        val rightEnd = EarbudOrbitPose.compute(1f, isRight = true, restHalfSpanDp = 52f)
+        assertEquals(-52f, leftEnd.translationXDp, 0.01f)
+        assertEquals(52f, rightEnd.translationXDp, 0.01f)
+        assertEquals(1f, leftEnd.depthScale, 0.001f)
+        assertEquals(1f, rightEnd.depthScale, 0.001f)
+        assertEquals(1f, leftEnd.alpha, 0.001f)
+        assertEquals(1f, rightEnd.alpha, 0.001f)
+    }
+
+    @Test
+    fun iosCapsuleSliderMath_mapsAndClampsAcrossAllTuningAndUtilityRanges() {
+        // 0..100% (Sub-Bass, 3D Surround, Vocal Clarity, Mic Gain, Ambient Level)
+        assertEquals(0f, IosSliderMath.valueToFraction(-10f, 0f..100f), 0.001f)
+        assertEquals(0.5f, IosSliderMath.valueToFraction(50f, 0f..100f), 0.001f)
+        assertEquals(1f, IosSliderMath.valueToFraction(120f, 0f..100f), 0.001f)
+        assertEquals(75f, IosSliderMath.fractionToValue(0.75f, 0f..100f), 0.001f)
+
+        // 70..100% (Safe Volume Ceiling)
+        assertEquals(0f, IosSliderMath.valueToFraction(70f, 70f..100f), 0.001f)
+        assertEquals(0.5f, IosSliderMath.valueToFraction(85f, 70f..100f), 0.001f)
+        assertEquals(1f, IosSliderMath.valueToFraction(100f, 70f..100f), 0.001f)
+        assertEquals(85f, IosSliderMath.fractionToValue(0.5f, 70f..100f), 0.001f)
+
+        // -50..50 (Stereo Balance)
+        assertEquals(0f, IosSliderMath.valueToFraction(-50f, -50f..50f), 0.001f)
+        assertEquals(0.5f, IosSliderMath.valueToFraction(0f, -50f..50f), 0.001f)
+        assertEquals(1f, IosSliderMath.valueToFraction(50f, -50f..50f), 0.001f)
+        assertEquals(0f, IosSliderMath.fractionToValue(0.5f, -50f..50f), 0.001f)
     }
 }

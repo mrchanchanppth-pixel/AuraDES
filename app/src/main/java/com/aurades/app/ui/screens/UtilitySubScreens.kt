@@ -72,6 +72,7 @@ import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.data.UtilityHelpers
+import com.aurades.app.ui.components.IosAmbientGlassBackdrop
 import com.aurades.app.ui.components.IosCheckmarkOptionRow
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
@@ -918,29 +919,36 @@ private fun UtilitySubPageScaffold(
     onBack: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(IosColors.PureBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        IosNavigationBar(
-            title = title,
-            backLabel = backLabel,
-            onBack = onBack,
-            showBottomDivider = true
-        )
+        IosAmbientGlassBackdrop(glowCenterYFraction = 0.16f, glowIntensity = 0.78f)
 
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Spacer(modifier = Modifier.height(22.dp))
-            content()
-            Spacer(modifier = Modifier.height(34.dp))
+            IosNavigationBar(
+                title = title,
+                backLabel = backLabel,
+                onBack = onBack,
+                showBottomDivider = true
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+            ) {
+                Spacer(modifier = Modifier.height(22.dp))
+                content()
+                Spacer(modifier = Modifier.height(34.dp))
+            }
         }
     }
 }

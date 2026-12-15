@@ -56,6 +56,7 @@ import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.ManualCheckStatus
+import com.aurades.app.ui.components.IosAmbientGlassBackdrop
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
 import com.aurades.app.ui.components.IosNavigationBar
@@ -86,13 +87,19 @@ fun AppSettingsScreen(
     // Hidden 5-tap developer gesture on footer to preview the Force Update modal
     var footerTapCount by remember { mutableIntStateOf(0) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(IosColors.PureBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
+        IosAmbientGlassBackdrop(glowCenterYFraction = 0.16f, glowIntensity = 0.72f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         IosNavigationBar(
             title = strings.appSettingsTitle,
             backLabel = backLabel,
@@ -333,6 +340,7 @@ fun AppSettingsScreen(
                     .padding(vertical = 6.dp)
                     .padding(bottom = 28.dp)
             )
+        }
         }
     }
 }
