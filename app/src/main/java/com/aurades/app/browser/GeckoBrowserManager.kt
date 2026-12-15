@@ -110,7 +110,7 @@ object GeckoDownloadHelper {
         val cleaned = raw
             .replace(Regex("""[\\/:*?"<>|\r\n]"""), "_")
             .trim()
-            .trim('.')
+            .trim('.', '_')
         return cleaned.ifBlank { "download" }.take(120)
     }
 
