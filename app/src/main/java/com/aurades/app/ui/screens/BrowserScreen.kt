@@ -18,7 +18,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -1044,7 +1043,7 @@ fun BrowserScreen(
                     )
 
                     // Subtle auto-dismissing cache cleared confirmation pill
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showCacheClearedToast,
                         enter = fadeIn(),
                         exit = fadeOut(),
