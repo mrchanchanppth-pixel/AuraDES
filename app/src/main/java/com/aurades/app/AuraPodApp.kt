@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -41,6 +44,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aurades.app.data.FocusSoundOption
+import com.aurades.app.data.PermissionGateLogic
 import com.aurades.app.data.SleepTimerPreset
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
@@ -48,6 +52,7 @@ import com.aurades.app.ui.screens.AppSettingsScreen
 import com.aurades.app.ui.screens.AudioDiagnosticsScreen
 import com.aurades.app.ui.screens.BalanceAndCleanerScreen
 import com.aurades.app.ui.screens.ConnectedScreen
+import com.aurades.app.ui.screens.CorePermissionChecker
 import com.aurades.app.ui.screens.FocusSoundsScreen
 import com.aurades.app.ui.screens.ForceUpdateDialog
 import com.aurades.app.ui.screens.LanguageScreen
@@ -87,20 +92,34 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = stringsForLanguage(uiState.language)
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     var askedNotificationPermission by remember { mutableStateOf(false) }
-    var askedStartupPermissions by remember { mutableStateOf(false) }
-    var startupPermissionsResolved by remember { mutableStateOf(false) }
+    var coreBtGranted by remember { mutableStateOf(CorePermissionChecker.hasBluetoothPermissions(context)) }
+    var coreNotifGranted by remember { mutableStateOf(CorePermissionChecker.hasNotificationPermission(context)) }
+    var coreBatteryUnrestricted by remember { mutableStateOf(CorePermissionChecker.isBatteryUnrestricted(context)) }
+
+    fun refreshCoreOsGrants() {
+        coreBtGranted = CorePermissionChecker.hasBluetoothPermissions(context)
+        coreNotifGranted = CorePermissionChecker.hasNotificationPermission(context)
+        coreBatteryUnrestricted = CorePermissionChecker.isBatteryUnrestricted(context)
+    }
+
+    // Live OS-verified permission check on every app resume (auto-locks if revoked in Settings)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshCoreOsGrants()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        viewModel.onRuntimePermissionsUpdated()
-    }
-
-    val startupPermissionsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        startupPermissionsResolved = true
+        refreshCoreOsGrants()
         viewModel.onRuntimePermissionsUpdated()
     }
 
@@ -124,57 +143,12 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
         }
     }
 
-    fun requestEssentialPermissionsIfNeeded() {
-        val missing = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.BLUETOOTH_CONNECT
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-            }
-        }
-        if (missing.isNotEmpty()) {
-            askedNotificationPermission = true
-            startupPermissionsLauncher.launch(missing.toTypedArray())
-        } else {
-            startupPermissionsResolved = true
-            viewModel.onRuntimePermissionsUpdated()
-        }
-    }
-
-    // Only auto-prompt startup runtime permissions AFTER the 4-step Setup Wizard is completed
-    LaunchedEffect(uiState.isLoaded, uiState.onboardingCompleted) {
-        if (uiState.isLoaded && uiState.onboardingCompleted && !askedStartupPermissions) {
-            askedStartupPermissions = true
-            requestEssentialPermissionsIfNeeded()
-        }
-    }
-
-    // One-time non-intrusive battery optimization exemption prompt for Funtouch OS 15 background DSP
-    LaunchedEffect(uiState.isLoaded, uiState.onboardingCompleted, uiState.batteryOptimizationPrompted, startupPermissionsResolved) {
-        if (uiState.isLoaded &&
-            uiState.onboardingCompleted &&
-            startupPermissionsResolved &&
-            !uiState.batteryOptimizationPrompted
-        ) {
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val alreadyIgnoring = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
-            viewModel.markBatteryOptimizationPrompted()
-            if (!alreadyIgnoring) {
-                requestIgnoreBatteryOptimizationsSafely(context)
-            }
-        }
-    }
+    val needsPermissionGate = PermissionGateLogic.shouldShowPermissionGate(
+        onboardingCompleted = uiState.onboardingCompleted,
+        bluetoothGranted = coreBtGranted,
+        notificationsGranted = coreNotifGranted,
+        batteryUnrestricted = coreBatteryUnrestricted
+    )
 
     AuraPodTheme(accentColorOption = uiState.accentColor) {
         CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -188,19 +162,28 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     val currentBackStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = currentBackStackEntry?.destination?.route
                     val startDestination = when {
-                        !uiState.onboardingCompleted -> AuraRoutes.ONBOARDING
+                        needsPermissionGate -> AuraRoutes.ONBOARDING
                         uiState.isRealBluetoothConnected -> AuraRoutes.CONNECTED
                         else -> AuraRoutes.SCANNING
                     }
 
-                    // Strict connection gate: auto-enter Connected when real earbuds connect,
-                    // and block/exit earbuds tuning & utilities whenever disconnected.
+                    // Strict OS Permission Gate + Real Bluetooth Connection Gate
                     LaunchedEffect(
                         currentRoute,
-                        uiState.isRealBluetoothConnected,
-                        uiState.onboardingCompleted
+                        needsPermissionGate,
+                        uiState.isRealBluetoothConnected
                     ) {
-                        if (!uiState.onboardingCompleted || currentRoute == null) return@LaunchedEffect
+                        if (currentRoute == null) return@LaunchedEffect
+
+                        if (needsPermissionGate) {
+                            if (currentRoute != AuraRoutes.ONBOARDING) {
+                                navController.navigate(AuraRoutes.ONBOARDING) {
+                                    popUpTo(0) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                            return@LaunchedEffect
+                        }
 
                         if (uiState.isRealBluetoothConnected) {
                             if (currentRoute == AuraRoutes.SCANNING) {
@@ -247,8 +230,15 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     ) {
                         composable(AuraRoutes.ONBOARDING) {
                             OnboardingScreen(
-                                onPermissionsUpdated = viewModel::onRuntimePermissionsUpdated,
+                                onPermissionsUpdated = {
+                                    refreshCoreOsGrants()
+                                    viewModel.onRuntimePermissionsUpdated()
+                                },
                                 onContinue = {
+                                    refreshCoreOsGrants()
+                                    if (!CorePermissionChecker.areAllCorePermissionsGranted(context)) {
+                                        return@OnboardingScreen
+                                    }
                                     viewModel.markBatteryOptimizationPrompted()
                                     viewModel.completeOnboarding {
                                         val nextRoute = if (uiState.isRealBluetoothConnected) {

@@ -226,23 +226,44 @@ object CustomFocusTrackCodec {
     }
 }
 
-/**
- * Pure, unit-testable gating rules for the 4-Step Apple iOS Setup Wizard.
- */
-object OnboardingWizardLogic {
-    const val TOTAL_STEPS = 4
+enum class RequiredPermissionItem {
+    BLUETOOTH,
+    NOTIFICATIONS,
+    UNRESTRICTED_BATTERY
+}
 
-    fun canAdvanceStep(
-        stepIndex: Int,
+/**
+ * Pure, unit-testable gating rules for the Single-Screen Strict OS-Verified Permission Gate.
+ * Zero bypass: all 3 real OS grants must be true to unlock AuraPod Pro.
+ */
+object PermissionGateLogic {
+    fun allGranted(
         bluetoothGranted: Boolean,
         notificationsGranted: Boolean,
-        batteryConfigured: Boolean
-    ): Boolean = when (stepIndex) {
-        0 -> bluetoothGranted
-        1 -> notificationsGranted
-        2 -> batteryConfigured
-        3 -> true // Step 4 (DUMP) is optional/recommended; Start Using AuraPod is always enabled
-        else -> false
+        batteryUnrestricted: Boolean
+    ): Boolean = bluetoothGranted && notificationsGranted && batteryUnrestricted
+
+    fun nextMissingPermission(
+        bluetoothGranted: Boolean,
+        notificationsGranted: Boolean,
+        batteryUnrestricted: Boolean
+    ): RequiredPermissionItem? = when {
+        !bluetoothGranted -> RequiredPermissionItem.BLUETOOTH
+        !notificationsGranted -> RequiredPermissionItem.NOTIFICATIONS
+        !batteryUnrestricted -> RequiredPermissionItem.UNRESTRICTED_BATTERY
+        else -> null
+    }
+
+    fun shouldShowPermissionGate(
+        onboardingCompleted: Boolean,
+        bluetoothGranted: Boolean,
+        notificationsGranted: Boolean,
+        batteryUnrestricted: Boolean
+    ): Boolean {
+        if (!allGranted(bluetoothGranted, notificationsGranted, batteryUnrestricted)) {
+            return true
+        }
+        return !onboardingCompleted
     }
 }
 

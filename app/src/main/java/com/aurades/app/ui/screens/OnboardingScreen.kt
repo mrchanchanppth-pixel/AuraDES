@@ -2,9 +2,9 @@ package com.aurades.app.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,25 +13,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,62 +35,99 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.aurades.app.audio.DumpSessionDiscoverer
-import com.aurades.app.data.OnboardingWizardLogic
+import com.aurades.app.data.PermissionGateLogic
+import com.aurades.app.data.RequiredPermissionItem
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
 import com.aurades.app.ui.components.IosPillButton
+import com.aurades.app.ui.components.IosSectionFooter
+import com.aurades.app.ui.components.IosSectionHeader
+import com.aurades.app.ui.components.OnboardingEarbudHero
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
-import kotlinx.coroutines.delay
 
 /**
- * 4-Step Apple iOS OLED Dark Mode Setup Wizard ("Step 1 of 4" -> "Start Using AuraPod"):
- * - Step 1: Bluetooth & Nearby Devices (Mandatory)
- * - Step 2: Live Connection Notification (Mandatory)
- * - Step 3: Background Stability / Unrestricted Battery
- * - Step 4: Advanced Audio Engine (DUMP / USB Debugging — Optional & Recommended)
+ * Shared real Android OS permission verifier used by both [OnboardingScreen] and [AuraPodApp].
+ */
+object CorePermissionChecker {
+    fun hasBluetoothPermissions(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val connect = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+        val scan = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.BLUETOOTH_SCAN
+        ) == PackageManager.PERMISSION_GRANTED
+        return connect && scan
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isBatteryUnrestricted(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun areAllCorePermissionsGranted(context: Context): Boolean {
+        return PermissionGateLogic.allGranted(
+            bluetoothGranted = hasBluetoothPermissions(context),
+            notificationsGranted = hasNotificationPermission(context),
+            batteryUnrestricted = isBatteryUnrestricted(context)
+        )
+    }
+}
+
+/**
+ * Single-Screen Strict OS-Verified Apple iOS Permission Gate (no multi-step "Next" wizard).
+ *
+ * Displays 3 live tappable rows inside one elevated OLED card:
+ * 1. Nearby Devices (Bluetooth) — BLUETOOTH_CONNECT & BLUETOOTH_SCAN
+ * 2. Live Status Notification — POST_NOTIFICATIONS
+ * 3. Unrestricted Background Audio — PowerManager.isIgnoringBatteryOptimizations
+ *
+ * Strict lock: "Allow & Enable" triggers the next missing native OS dialog sequentially and
+ * NEVER enters the app until all 3 real OS grants return true ("Continue to AuraPod").
  */
 @Composable
 fun OnboardingScreen(
@@ -115,70 +139,123 @@ fun OnboardingScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var currentStep by rememberSaveable { mutableIntStateOf(0) }
-    var btGranted by remember { mutableStateOf(checkBluetoothWizardPermissions(context)) }
-    var btRequestedOnce by rememberSaveable { mutableStateOf(false) }
+    var btGranted by remember { mutableStateOf(CorePermissionChecker.hasBluetoothPermissions(context)) }
+    var notifGranted by remember { mutableStateOf(CorePermissionChecker.hasNotificationPermission(context)) }
+    var batteryUnrestricted by remember { mutableStateOf(CorePermissionChecker.isBatteryUnrestricted(context)) }
 
-    var notifGranted by remember { mutableStateOf(checkNotificationWizardPermission(context)) }
-    var notifRequestedOnce by rememberSaveable { mutableStateOf(false) }
+    var btPromptAttempted by rememberSaveable { mutableStateOf(false) }
+    var notifPromptAttempted by rememberSaveable { mutableStateOf(false) }
+    var sequentialChainActive by remember { mutableStateOf(false) }
 
-    var batteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted(context)) }
-    var batterySettingsOpened by rememberSaveable { mutableStateOf(false) }
-
-    var dumpGranted by remember { mutableStateOf(DumpSessionDiscoverer.isDumpPermissionGranted(context)) }
-    var guideExpanded by rememberSaveable { mutableStateOf(false) }
-    var adbCopied by remember { mutableStateOf(false) }
-
-    val adbCommand = remember(context.packageName) {
-        DumpSessionDiscoverer.buildAdbGrantCommand(context.packageName)
-    }
-
-    fun refreshAllPermissionStates() {
-        btGranted = checkBluetoothWizardPermissions(context)
-        notifGranted = checkNotificationWizardPermission(context)
-        batteryUnrestricted = checkBatteryUnrestricted(context)
-        dumpGranted = DumpSessionDiscoverer.isDumpPermissionGranted(context)
+    fun refreshRealOsGrants() {
+        btGranted = CorePermissionChecker.hasBluetoothPermissions(context)
+        notifGranted = CorePermissionChecker.hasNotificationPermission(context)
+        batteryUnrestricted = CorePermissionChecker.isBatteryUnrestricted(context)
         onPermissionsUpdated()
     }
 
-    // Auto-refresh permissions whenever returning from Android System / Battery / App Info Settings
+    // Re-verify actual Android OS grants immediately on every ON_RESUME
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                refreshAllPermissionStates()
+                refreshRealOsGrants()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(adbCopied) {
-        if (adbCopied) {
-            delay(2_200L)
-            adbCopied = false
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        notifPromptAttempted = true
+        refreshRealOsGrants()
+        if (sequentialChainActive) {
+            if (CorePermissionChecker.hasNotificationPermission(context) &&
+                !CorePermissionChecker.isBatteryUnrestricted(context)
+            ) {
+                sequentialChainActive = false
+                openBatteryExemptionPrompt(context)
+            } else {
+                sequentialChainActive = false
+            }
         }
     }
 
     val bluetoothLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        btRequestedOnce = true
-        refreshAllPermissionStates()
+        btPromptAttempted = true
+        refreshRealOsGrants()
+        if (sequentialChainActive) {
+            if (CorePermissionChecker.hasBluetoothPermissions(context)) {
+                val next = PermissionGateLogic.nextMissingPermission(
+                    bluetoothGranted = true,
+                    notificationsGranted = CorePermissionChecker.hasNotificationPermission(context),
+                    batteryUnrestricted = CorePermissionChecker.isBatteryUnrestricted(context)
+                )
+                when (next) {
+                    RequiredPermissionItem.NOTIFICATIONS -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+
+                    RequiredPermissionItem.UNRESTRICTED_BATTERY -> {
+                        sequentialChainActive = false
+                        openBatteryExemptionPrompt(context)
+                    }
+
+                    else -> sequentialChainActive = false
+                }
+            } else {
+                sequentialChainActive = false
+            }
+        }
     }
 
-    val notificationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        notifRequestedOnce = true
-        refreshAllPermissionStates()
+    fun requestBluetoothPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            refreshRealOsGrants()
+            return
+        }
+        val activity = context.findActivity()
+        val permanentlyDenied = btPromptAttempted && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.BLUETOOTH_CONNECT) &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.BLUETOOTH_SCAN)
+        if (permanentlyDenied) {
+            sequentialChainActive = false
+            openAppInfoSettings(context)
+        } else {
+            bluetoothLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN
+                )
+            )
+        }
     }
 
-    val batteryConfigured = batteryUnrestricted || batterySettingsOpened
-    val canAdvance = OnboardingWizardLogic.canAdvanceStep(
-        stepIndex = currentStep,
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            refreshRealOsGrants()
+            return
+        }
+        val activity = context.findActivity()
+        val permanentlyDenied = notifPromptAttempted && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        if (permanentlyDenied) {
+            sequentialChainActive = false
+            openAppNotificationSettings(context)
+        } else {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val allGranted = PermissionGateLogic.allGranted(
         bluetoothGranted = btGranted,
         notificationsGranted = notifGranted,
-        batteryConfigured = batteryConfigured
+        batteryUnrestricted = batteryUnrestricted
     )
 
     Column(
@@ -187,634 +264,239 @@ fun OnboardingScreen(
             .background(IosColors.PureBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Wizard Bar: Back (Steps 2-4) + "Step X of 4" + Progress Pills
-        Spacer(modifier = Modifier.height(10.dp))
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp)
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (currentStep > 0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { currentStep = (currentStep - 1).coerceAtLeast(0) }
-                        .padding(vertical = 4.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = strings.back,
-                        tint = palette.accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = strings.back,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = palette.accent
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.height(22.dp))
+
+            OnboardingEarbudHero(
+                accentColor = if (allGranted) IosColors.IosGreen else palette.accent,
+                size = 176.dp
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = strings.wizardStepTemplate.format(currentStep + 1),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.3.sp
+                text = strings.welcomeTitle,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold
                 ),
-                color = palette.textSecondary,
-                modifier = Modifier.align(Alignment.Center)
+                color = Color.White,
+                textAlign = TextAlign.Center
             )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-        // Apple-style 4-Segment Progress Indicator
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            for (step in 0 until OnboardingWizardLogic.TOTAL_STEPS) {
-                val filled = step <= currentStep
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(if (filled) palette.accent else IosColors.Divider)
-                )
-            }
-        }
+            Text(
+                text = strings.welcomeSubtitle,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
 
-        Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
-        // Animated Step Content
-        val stepSlideSpec = spring<IntOffset>(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 380f
-        )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                IosSectionHeader(text = strings.permGateSectionHeader)
 
-        AnimatedContent(
-            targetState = currentStep,
-            transitionSpec = {
-                val forward = targetState > initialState
-                if (forward) {
-                    (slideInHorizontally(stepSlideSpec) { it / 2 } + fadeIn()) togetherWith
-                        (slideOutHorizontally(stepSlideSpec) { -it / 3 } + fadeOut())
-                } else {
-                    (slideInHorizontally(stepSlideSpec) { -it / 2 } + fadeIn()) togetherWith
-                        (slideOutHorizontally(stepSlideSpec) { it / 3 } + fadeOut())
-                }
-            },
-            modifier = Modifier.weight(1f),
-            label = "onboardingWizardStep"
-        ) { step ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                when (step) {
-                    0 -> {
-                        WizardStepHero(
-                            icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
-                            accentColor = if (btGranted) IosColors.IosGreen else palette.accent,
-                            badgeText = if (btGranted) strings.wizardGrantedBadge else strings.wizardRequiredBadge,
-                            badgeColor = if (btGranted) IosColors.IosGreen else IosColors.IosOrange,
-                            title = strings.wizardStep1Title,
-                            subtitle = strings.wizardStep1Subtitle
-                        )
-
-                        Spacer(modifier = Modifier.height(28.dp))
-
-                        IosGroupedCard(cornerRadius = 16.dp) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                WizardStatusRow(
-                                    label = "BLUETOOTH_CONNECT & SCAN",
-                                    ok = btGranted,
-                                    statusText = if (btGranted) strings.wizardGrantedBadge else strings.wizardNotGrantedBadge
-                                )
-
-                                if (!btGranted) {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    IosPillButton(
-                                        text = strings.wizardStep1Action,
-                                        onClick = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                bluetoothLauncher.launch(
-                                                    arrayOf(
-                                                        Manifest.permission.BLUETOOTH_CONNECT,
-                                                        Manifest.permission.BLUETOOTH_SCAN
-                                                    )
-                                                )
-                                            } else {
-                                                refreshAllPermissionStates()
-                                            }
-                                        },
-                                        containerColor = palette.accent,
-                                        contentPadding = PaddingValues(vertical = 13.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (btRequestedOnce) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        TextButton(onClick = { openAppDetailsSettings(context) }) {
-                                            Text(
-                                                text = strings.wizardOpenSettingsFallback,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = palette.accent
-                                            )
-                                        }
-                                    }
-                                }
+                IosGroupedCard(cornerRadius = 16.dp) {
+                    // 1. Nearby Devices (Bluetooth)
+                    StrictPermissionRow(
+                        icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
+                        title = strings.permGateBluetoothTitle,
+                        subtitle = strings.permGateBluetoothSubtitle,
+                        granted = btGranted,
+                        allowedBadge = strings.permGateAllowedBadge,
+                        requiredBadge = strings.permGateRequiredBadge,
+                        onClick = {
+                            if (!btGranted) {
+                                sequentialChainActive = false
+                                requestBluetoothPermission()
                             }
                         }
-                    }
+                    )
 
-                    1 -> {
-                        WizardStepHero(
-                            icon = Icons.Rounded.NotificationsActive,
-                            accentColor = if (notifGranted) IosColors.IosGreen else palette.accent,
-                            badgeText = if (notifGranted) strings.wizardGrantedBadge else strings.wizardRequiredBadge,
-                            badgeColor = if (notifGranted) IosColors.IosGreen else IosColors.IosOrange,
-                            title = strings.wizardStep2Title,
-                            subtitle = strings.wizardStep2Subtitle
-                        )
+                    IosHairlineDivider(startIndent = 64.dp)
 
-                        Spacer(modifier = Modifier.height(28.dp))
-
-                        IosGroupedCard(cornerRadius = 16.dp) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                WizardStatusRow(
-                                    label = "POST_NOTIFICATIONS",
-                                    ok = notifGranted,
-                                    statusText = if (notifGranted) strings.wizardGrantedBadge else strings.wizardNotGrantedBadge
-                                )
-
-                                if (!notifGranted) {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    IosPillButton(
-                                        text = strings.wizardStep2Action,
-                                        onClick = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            } else {
-                                                refreshAllPermissionStates()
-                                            }
-                                        },
-                                        containerColor = palette.accent,
-                                        contentPadding = PaddingValues(vertical = 13.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (notifRequestedOnce) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        TextButton(onClick = { openNotificationSettings(context) }) {
-                                            Text(
-                                                text = strings.wizardOpenSettingsFallback,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = palette.accent
-                                            )
-                                        }
-                                    }
-                                }
+                    // 2. Live Status Notification
+                    StrictPermissionRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = strings.permGateNotificationTitle,
+                        subtitle = strings.permGateNotificationSubtitle,
+                        granted = notifGranted,
+                        allowedBadge = strings.permGateAllowedBadge,
+                        requiredBadge = strings.permGateRequiredBadge,
+                        onClick = {
+                            if (!notifGranted) {
+                                sequentialChainActive = false
+                                requestNotificationPermission()
                             }
                         }
-                    }
+                    )
 
-                    2 -> {
-                        WizardStepHero(
-                            icon = Icons.Rounded.BatteryChargingFull,
-                            accentColor = if (batteryUnrestricted) IosColors.IosGreen else palette.accent,
-                            badgeText = if (batteryUnrestricted) strings.wizardStep3ConfiguredBadge else strings.wizardRequiredBadge,
-                            badgeColor = if (batteryUnrestricted) IosColors.IosGreen else palette.accent,
-                            title = strings.wizardStep3Title,
-                            subtitle = strings.wizardStep3Subtitle
-                        )
+                    IosHairlineDivider(startIndent = 64.dp)
 
-                        Spacer(modifier = Modifier.height(28.dp))
-
-                        IosGroupedCard(cornerRadius = 16.dp) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                WizardStatusRow(
-                                    label = "Battery Mode",
-                                    ok = batteryUnrestricted,
-                                    statusText = if (batteryUnrestricted) {
-                                        strings.wizardStep3ConfiguredBadge
-                                    } else {
-                                        "Battery Optimized"
-                                    }
-                                )
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                IosPillButton(
-                                    text = strings.wizardStep3Action,
-                                    onClick = {
-                                        batterySettingsOpened = true
-                                        openBatteryOptimizationSettings(context)
-                                    },
-                                    containerColor = if (batteryUnrestricted) IosColors.CardSurfaceElevated else palette.accent,
-                                    contentColor = Color.White,
-                                    borderColor = if (batteryUnrestricted) IosColors.Divider else null,
-                                    contentPadding = PaddingValues(vertical = 13.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                if (!batteryUnrestricted) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    TextButton(
-                                        onClick = {
-                                            batterySettingsOpened = true
-                                            openAppDetailsSettings(context)
-                                        }
-                                    ) {
-                                        Text(
-                                            text = strings.wizardOpenSettingsFallback,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = palette.textSecondary
-                                        )
-                                    }
-                                }
+                    // 3. Unrestricted Background Audio
+                    StrictPermissionRow(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        title = strings.permGateBatteryTitle,
+                        subtitle = strings.permGateBatterySubtitle,
+                        granted = batteryUnrestricted,
+                        allowedBadge = strings.permGateAllowedBadge,
+                        requiredBadge = strings.permGateRequiredBadge,
+                        onClick = {
+                            if (!batteryUnrestricted) {
+                                sequentialChainActive = false
+                                openBatteryExemptionPrompt(context)
                             }
                         }
-                    }
-
-                    else -> {
-                        WizardStepHero(
-                            icon = Icons.Rounded.Terminal,
-                            accentColor = if (dumpGranted) IosColors.IosGreen else palette.accent,
-                            badgeText = if (dumpGranted) strings.wizardActiveBadge else strings.wizardOptionalBadge,
-                            badgeColor = if (dumpGranted) IosColors.IosGreen else palette.accent,
-                            title = strings.wizardStep4Title,
-                            subtitle = strings.wizardStep4Subtitle
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        IosGroupedCard(cornerRadius = 16.dp) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp)
-                                ) {
-                                    WizardStatusRow(
-                                        label = "android.permission.DUMP",
-                                        ok = dumpGranted,
-                                        statusText = if (dumpGranted) strings.wizardActiveBadge else strings.wizardNotGrantedBadge
-                                    )
-
-                                    if (!dumpGranted) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            WizardCompactActionButton(
-                                                label = if (adbCopied) strings.audioDiagnosticsCopiedLabel else strings.audioDiagnosticsCopyAdbButton,
-                                                icon = if (adbCopied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
-                                                backgroundColor = if (adbCopied) IosColors.IosGreen else palette.accent,
-                                                onClick = {
-                                                    copyWizardText(context, "AuraPod ADB Grant", adbCommand)
-                                                    adbCopied = true
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            WizardCompactActionButton(
-                                                label = strings.wizardStep4Recheck,
-                                                icon = Icons.Rounded.Refresh,
-                                                backgroundColor = IosColors.CardSurfaceElevated,
-                                                onClick = { refreshAllPermissionStates() },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (!dumpGranted) {
-                                    IosHairlineDivider(startIndent = 16.dp)
-
-                                    // Clean expandable Apple-style disclosure guide (NO bottom sheet)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { guideExpanded = !guideExpanded }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = strings.wizardStep4GuideToggle,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = palette.accent
-                                        )
-                                        Icon(
-                                            imageVector = if (guideExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = null,
-                                            tint = palette.accent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    AnimatedVisibility(
-                                        visible = guideExpanded,
-                                        enter = fadeIn() + expandVertically(),
-                                        exit = fadeOut() + shrinkVertically()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            GuideStepLine(
-                                                number = "1",
-                                                text = "Open Settings → About Phone and tap Software Version 7 times to unlock Developer Options."
-                                            )
-                                            GuideStepLine(
-                                                number = "2",
-                                                text = "Open Developer Options and turn ON USB Debugging."
-                                            )
-                                            GuideStepLine(
-                                                number = "3",
-                                                text = "Connect to your PC and run this ADB command:"
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Color(0xFF0D0D0F))
-                                                    .border(1.dp, IosColors.Divider, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                                            ) {
-                                                Text(
-                                                    text = adbCommand,
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 11.5.sp,
-                                                        lineHeight = 16.sp
-                                                    ),
-                                                    color = Color(0xFFD1D1D6)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                IosSectionFooter(text = strings.permGateFooterHint)
             }
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // Bottom Primary Wizard Action ("Next" on Steps 1-3, "Start Using AuraPod" on Step 4)
-        val isLastStep = currentStep == OnboardingWizardLogic.TOTAL_STEPS - 1
+        // Strict Lock CTA: triggers next missing native OS dialog sequentially, NEVER bypasses
         IosPillButton(
-            text = if (isLastStep) strings.wizardStartButton else strings.wizardNextButton,
+            text = if (allGranted) strings.permGateContinueButton else strings.permGateAllowEnableButton,
             onClick = {
-                if (!canAdvance) return@IosPillButton
-                if (isLastStep) {
-                    onContinue()
-                } else {
-                    currentStep += 1
+                refreshRealOsGrants()
+                val nextMissing = PermissionGateLogic.nextMissingPermission(
+                    bluetoothGranted = CorePermissionChecker.hasBluetoothPermissions(context),
+                    notificationsGranted = CorePermissionChecker.hasNotificationPermission(context),
+                    batteryUnrestricted = CorePermissionChecker.isBatteryUnrestricted(context)
+                )
+                when (nextMissing) {
+                    RequiredPermissionItem.BLUETOOTH -> {
+                        sequentialChainActive = true
+                        requestBluetoothPermission()
+                    }
+
+                    RequiredPermissionItem.NOTIFICATIONS -> {
+                        sequentialChainActive = true
+                        requestNotificationPermission()
+                    }
+
+                    RequiredPermissionItem.UNRESTRICTED_BATTERY -> {
+                        sequentialChainActive = false
+                        openBatteryExemptionPrompt(context)
+                    }
+
+                    null -> {
+                        // Strict final OS verification before unlocking AuraPod Pro
+                        if (CorePermissionChecker.areAllCorePermissionsGranted(context)) {
+                            onContinue()
+                        }
+                    }
                 }
             },
-            enabled = canAdvance,
-            containerColor = if (canAdvance) palette.accent else IosColors.CardSurfaceElevated,
-            contentColor = if (canAdvance) Color.White else IosColors.TextTertiary,
+            containerColor = if (allGranted) IosColors.IosGreen else palette.accent,
+            contentColor = Color.White,
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (canAdvance) 1f else 0.6f)
                 .padding(bottom = 20.dp)
         )
     }
 }
 
 @Composable
-private fun WizardStepHero(
+private fun StrictPermissionRow(
     icon: ImageVector,
-    accentColor: Color,
-    badgeText: String,
-    badgeColor: Color,
     title: String,
-    subtitle: String
+    subtitle: String,
+    granted: Boolean,
+    allowedBadge: String,
+    requiredBadge: String,
+    onClick: () -> Unit
 ) {
-    Spacer(modifier = Modifier.height(8.dp))
+    val palette = LocalAuraPalette.current
+    val badgeColor = if (granted) IosColors.IosGreen else IosColors.IosOrange
+    val iconColor = if (granted) IosColors.IosGreen else palette.accent
 
-    Box(
+    Row(
         modifier = Modifier
-            .size(84.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(accentColor.copy(alpha = 0.16f))
-            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(40.dp)
-        )
-    }
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    Surface(
-        shape = CircleShape,
-        color = badgeColor.copy(alpha = 0.15f),
-        border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.4f))
-    ) {
-        Text(
-            text = badgeText,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp
-            ),
-            color = badgeColor,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-        )
-    }
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    Text(
-        text = title,
-        style = MaterialTheme.typography.headlineMedium.copy(
-            fontSize = 25.sp,
-            fontWeight = FontWeight.Bold
-        ),
-        color = Color.White,
-        textAlign = TextAlign.Center
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodyMedium.copy(
-            fontSize = 14.5.sp,
-            lineHeight = 20.sp
-        ),
-        color = IosColors.TextSecondary,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(horizontal = 8.dp)
-    )
-}
-
-@Composable
-private fun WizardStatusRow(
-    label: String,
-    ok: Boolean,
-    statusText: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.5.sp
-            ),
-            color = Color.White
-        )
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            ),
-            color = if (ok) IosColors.IosGreen else IosColors.IosOrange
-        )
-    }
-}
-
-@Composable
-private fun WizardCompactActionButton(
-    label: String,
-    icon: ImageVector,
-    backgroundColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(backgroundColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(15.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp
-            ),
-            color = Color.White,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun GuideStepLine(number: String, text: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
+            .fillMaxWidth()
+            .clickable(enabled = !granted, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .padding(top = 1.dp)
-                .size(20.dp)
-                .clip(CircleShape)
-                .background(IosColors.Divider),
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconColor.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = number,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(20.dp)
             )
         }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                ),
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.5.sp
+                ),
+                color = IosColors.TextSecondary
+            )
+        }
+
         Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-            color = IosColors.TextSecondary,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
 
-private fun checkBluetoothWizardPermissions(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-    val connect = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.BLUETOOTH_CONNECT
-    ) == PackageManager.PERMISSION_GRANTED
-    val scan = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.BLUETOOTH_SCAN
-    ) == PackageManager.PERMISSION_GRANTED
-    return connect && scan
-}
-
-private fun checkNotificationWizardPermission(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-    return ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS
-    ) == PackageManager.PERMISSION_GRANTED
-}
-
-private fun checkBatteryUnrestricted(context: Context): Boolean {
-    return try {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-    } catch (_: Exception) {
-        false
+        Surface(
+            shape = CircleShape,
+            color = badgeColor.copy(alpha = 0.15f),
+            border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.42f))
+        ) {
+            Text(
+                text = if (granted) allowedBadge else requiredBadge,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                ),
+                color = badgeColor,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                maxLines = 1
+            )
+        }
     }
 }
 
 @SuppressLint("BatteryLife")
-private fun openBatteryOptimizationSettings(context: Context) {
+private fun openBatteryExemptionPrompt(context: Context) {
     try {
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        context.startActivity(directIntent)
     } catch (_: Exception) {
         try {
             val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
@@ -822,12 +504,12 @@ private fun openBatteryOptimizationSettings(context: Context) {
             }
             context.startActivity(fallback)
         } catch (_: Exception) {
-            openAppDetailsSettings(context)
+            openAppInfoSettings(context)
         }
     }
 }
 
-private fun openNotificationSettings(context: Context) {
+private fun openAppNotificationSettings(context: Context) {
     try {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -835,11 +517,11 @@ private fun openNotificationSettings(context: Context) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
-        openAppDetailsSettings(context)
+        openAppInfoSettings(context)
     }
 }
 
-private fun openAppDetailsSettings(context: Context) {
+private fun openAppInfoSettings(context: Context) {
     try {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
@@ -851,11 +533,8 @@ private fun openAppDetailsSettings(context: Context) {
     }
 }
 
-private fun copyWizardText(context: Context, label: String, text: String) {
-    try {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-    } catch (_: Exception) {
-        // Ignore
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

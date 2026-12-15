@@ -5,7 +5,8 @@ import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.CustomFocusTrackCodec
 import com.aurades.app.data.FocusSoundOption
-import com.aurades.app.data.OnboardingWizardLogic
+import com.aurades.app.data.PermissionGateLogic
+import com.aurades.app.data.RequiredPermissionItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,24 +35,55 @@ class OnboardingAndConnectionGateTest {
     }
 
     @Test
-    fun onboardingWizard_enforcesMandatorySteps1And2ConfiguredStep3AndOptionalStep4() {
-        assertEquals(4, OnboardingWizardLogic.TOTAL_STEPS)
+    fun strictOsPermissionGate_locksUntilAllThreeGrantedAndChainsSequentiallyWithZeroBypass() {
+        // Sequential nextMissingPermission ordering: Bluetooth -> Notifications -> Unrestricted Battery -> null
+        assertEquals(
+            RequiredPermissionItem.BLUETOOTH,
+            PermissionGateLogic.nextMissingPermission(
+                bluetoothGranted = false,
+                notificationsGranted = false,
+                batteryUnrestricted = false
+            )
+        )
+        assertEquals(
+            RequiredPermissionItem.NOTIFICATIONS,
+            PermissionGateLogic.nextMissingPermission(
+                bluetoothGranted = true,
+                notificationsGranted = false,
+                batteryUnrestricted = false
+            )
+        )
+        assertEquals(
+            RequiredPermissionItem.UNRESTRICTED_BATTERY,
+            PermissionGateLogic.nextMissingPermission(
+                bluetoothGranted = true,
+                notificationsGranted = true,
+                batteryUnrestricted = false
+            )
+        )
+        assertNull(
+            PermissionGateLogic.nextMissingPermission(
+                bluetoothGranted = true,
+                notificationsGranted = true,
+                batteryUnrestricted = true
+            )
+        )
 
-        // Step 1 (Bluetooth): mandatory
-        assertFalse(OnboardingWizardLogic.canAdvanceStep(0, bluetoothGranted = false, notificationsGranted = true, batteryConfigured = true))
-        assertTrue(OnboardingWizardLogic.canAdvanceStep(0, bluetoothGranted = true, notificationsGranted = false, batteryConfigured = false))
+        // Zero fake bypass: if ANY of the 3 OS grants is false, gate stays locked even if onboardingCompleted=true
+        assertFalse(PermissionGateLogic.allGranted(false, true, true))
+        assertFalse(PermissionGateLogic.allGranted(true, false, true))
+        assertFalse(PermissionGateLogic.allGranted(true, true, false))
+        assertTrue(PermissionGateLogic.allGranted(true, true, true))
 
-        // Step 2 (Notifications): mandatory
-        assertFalse(OnboardingWizardLogic.canAdvanceStep(1, bluetoothGranted = true, notificationsGranted = false, batteryConfigured = true))
-        assertTrue(OnboardingWizardLogic.canAdvanceStep(1, bluetoothGranted = true, notificationsGranted = true, batteryConfigured = false))
+        assertTrue(PermissionGateLogic.shouldShowPermissionGate(onboardingCompleted = true, bluetoothGranted = false, notificationsGranted = true, batteryUnrestricted = true))
+        assertTrue(PermissionGateLogic.shouldShowPermissionGate(onboardingCompleted = true, bluetoothGranted = true, notificationsGranted = false, batteryUnrestricted = true))
+        assertTrue(PermissionGateLogic.shouldShowPermissionGate(onboardingCompleted = true, bluetoothGranted = true, notificationsGranted = true, batteryUnrestricted = false))
 
-        // Step 3 (Unrestricted Battery): requires configuration
-        assertFalse(OnboardingWizardLogic.canAdvanceStep(2, bluetoothGranted = true, notificationsGranted = true, batteryConfigured = false))
-        assertTrue(OnboardingWizardLogic.canAdvanceStep(2, bluetoothGranted = true, notificationsGranted = true, batteryConfigured = true))
+        // First-time launch with all 3 already granted still shows Welcome until Continue tapped
+        assertTrue(PermissionGateLogic.shouldShowPermissionGate(onboardingCompleted = false, bluetoothGranted = true, notificationsGranted = true, batteryUnrestricted = true))
 
-        // Step 4 (DUMP / USB Debugging): optional — Start Using AuraPod is ALWAYS enabled
-        assertTrue(OnboardingWizardLogic.canAdvanceStep(3, bluetoothGranted = true, notificationsGranted = true, batteryConfigured = true))
-        assertTrue(OnboardingWizardLogic.canAdvanceStep(3, bluetoothGranted = false, notificationsGranted = false, batteryConfigured = false))
+        // Subsequent launches automatically skip Welcome gate while all 3 OS grants remain true
+        assertFalse(PermissionGateLogic.shouldShowPermissionGate(onboardingCompleted = true, bluetoothGranted = true, notificationsGranted = true, batteryUnrestricted = true))
     }
 
     @Test
