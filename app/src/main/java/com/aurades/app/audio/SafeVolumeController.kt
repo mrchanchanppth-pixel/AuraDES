@@ -8,7 +8,6 @@ import android.database.ContentObserver
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -228,8 +227,7 @@ class SafeVolumeController private constructor(context: Context) {
 
     private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
         return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
     }
 
     companion object {

@@ -1,7 +1,11 @@
 package com.aurades.app
 
 import com.aurades.app.bluetooth.BluetoothCodecMapper
+import com.aurades.app.browser.FaviconUrlHelper
+import com.aurades.app.browser.GeckoBrowserManager
 import com.aurades.app.browser.GeckoDownloadHelper
+import com.aurades.app.browser.GeckoExtensionFilter
+import com.aurades.app.browser.InstalledExtensionInfo
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.BrowserBookmark
 import com.aurades.app.data.BrowserBookmarkCodec
@@ -200,14 +204,91 @@ class BrowserAndNavigationTest {
         assertTrue(en.browser.browserMenuDesktopSite.isNotBlank())
         assertTrue(en.browser.browserMenuHistory.isNotBlank())
         assertTrue(en.browser.browserMenuDownloads.isNotBlank())
-        assertTrue(en.browser.browserMenuImportXpi.isNotBlank())
-        assertTrue(en.browser.browserMenuCustomJs.isNotBlank())
+        assertTrue(en.browser.browserMenuExtensions.isNotBlank())
+        assertTrue(en.browser.browserMenuDevTools.isNotBlank())
+        assertTrue(en.browser.extensionsDevModeLabel.isNotBlank())
+        assertTrue(en.browser.extensionsLoadUnpackedButton.isNotBlank())
+        assertTrue(en.browser.devToolsInspectBadge.isNotBlank())
 
         assertTrue(km.browser.tabBrowserLabel.isNotBlank())
         assertTrue(km.browser.browserMenuDesktopSite.isNotBlank())
         assertTrue(km.browser.browserMenuHistory.isNotBlank())
         assertTrue(km.browser.browserMenuDownloads.isNotBlank())
-        assertTrue(km.browser.browserMenuImportXpi.isNotBlank())
-        assertTrue(km.browser.browserMenuCustomJs.isNotBlank())
+        assertTrue(km.browser.browserMenuExtensions.isNotBlank())
+        assertTrue(km.browser.browserMenuDevTools.isNotBlank())
+        assertTrue(km.browser.extensionsDevModeLabel.isNotBlank())
+        assertTrue(km.browser.extensionsLoadUnpackedButton.isNotBlank())
+        assertTrue(km.browser.devToolsInspectBadge.isNotBlank())
+    }
+
+    @Test
+    fun faviconUrlHelper_buildsGoogleS2FaviconUrlsAndMonogramFallbacksCleanly() {
+        assertEquals(
+            "https://www.google.com/s2/favicons?domain=www.twitch.tv&sz=128",
+            FaviconUrlHelper.buildGoogleFaviconUrl("https://www.twitch.tv/directory")
+        )
+        assertEquals(
+            "https://www.google.com/s2/favicons?domain=m.youtube.com&sz=128",
+            FaviconUrlHelper.buildGoogleFaviconUrl("m.youtube.com/watch?v=123")
+        )
+        assertNull(FaviconUrlHelper.buildGoogleFaviconUrl("about:blank"))
+        assertNull(FaviconUrlHelper.buildGoogleFaviconUrl("   "))
+
+        assertEquals("T", FaviconUrlHelper.extractInitialLetter("Twitch", "https://www.twitch.tv"))
+        assertEquals("Y", FaviconUrlHelper.extractInitialLetter("", "https://m.youtube.com"))
+        assertEquals("W", FaviconUrlHelper.extractInitialLetter(null, "invalid"))
+    }
+
+    @Test
+    fun geckoExtensionFilter_hidesInternalDevToolsPinsUBlockFirstAndProtectsBuiltInRemoval() {
+        val uBlock = InstalledExtensionInfo(
+            id = GeckoBrowserManager.UBLOCK_EXTENSION_ID,
+            name = "uBlock Origin",
+            version = "1.77.4",
+            description = "Efficient wide-spectrum content blocker",
+            enabled = true,
+            isBuiltIn = true,
+            optionsPageUrl = "moz-extension://abc/dashboard.html"
+        )
+        val devTools = InstalledExtensionInfo(
+            id = GeckoBrowserManager.DEVTOOLS_EXTENSION_ID,
+            name = "AuraPod DevTools Bridge",
+            version = "1.0.0",
+            description = "Internal bridge",
+            enabled = true,
+            isBuiltIn = true,
+            optionsPageUrl = null
+        )
+        val darkReader = InstalledExtensionInfo(
+            id = "addon@darkreader.org",
+            name = "Dark Reader",
+            version = "4.9.9",
+            description = "Dark mode for every website",
+            enabled = true,
+            isBuiltIn = false,
+            optionsPageUrl = "moz-extension://def/options.html"
+        )
+        val sponsorBlock = InstalledExtensionInfo(
+            id = "sponsorBlocker@ajay.app",
+            name = "SponsorBlock",
+            version = "5.8",
+            description = "Skip YouTube sponsorships",
+            enabled = false,
+            isBuiltIn = false,
+            optionsPageUrl = "moz-extension://ghi/options.html"
+        )
+
+        val sorted = GeckoExtensionFilter.filterAndSortForUser(
+            listOf(sponsorBlock, devTools, darkReader, uBlock)
+        )
+        assertEquals(3, sorted.size)
+        assertEquals(GeckoBrowserManager.UBLOCK_EXTENSION_ID, sorted[0].id)
+        assertEquals("Dark Reader", sorted[1].name)
+        assertEquals("SponsorBlock", sorted[2].name)
+
+        // Internal built-in uBlock Origin cannot be removed; user extensions can
+        assertFalse(sorted[0].canRemove)
+        assertTrue(sorted[1].canRemove)
+        assertTrue(sorted[2].canRemove)
     }
 }

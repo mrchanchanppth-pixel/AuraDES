@@ -1,10 +1,10 @@
 {
   "manifest_version": 2,
-  "name": "AuraPod UserScript Bridge",
+  "name": "AuraPod DevTools Bridge",
   "version": "1.0.0",
   "browser_specific_settings": {
     "gecko": {
-      "id": "aurapod-userscript@aurades.app",
+      "id": "aurapod-devtools@aurades.app",
       "strict_min_version": "115.0"
     }
   },
@@ -12,13 +12,21 @@
     "geckoViewAddons",
     "nativeMessaging",
     "nativeMessagingFromContent",
+    "webRequest",
+    "webRequestBlocking",
     "<all_urls>"
   ],
+  "background": {
+    "scripts": ["background.js"]
+  },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
+      "js": ["devtools-bridge.js"],
+      "run_at": "document_start"
     }
+  ],
+  "web_accessible_resources": [
+    "eruda.js"
   ]
 }

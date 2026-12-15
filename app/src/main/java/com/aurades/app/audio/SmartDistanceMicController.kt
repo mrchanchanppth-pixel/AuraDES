@@ -238,35 +238,31 @@ class SmartDistanceMicController private constructor(context: Context) {
 
     private fun registerAudioModeListenerLocked() {
         if (modeChangedListener != null) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val listener = AudioManager.OnModeChangedListener { newMode ->
-                    synchronized(lock) {
-                        if (!isMonitoring) return@OnModeChangedListener
-                        if (isVoiceCallMode(newMode)) {
-                            applyVoiceRouteIfInCallLocked(_status.value.activeRoute, force = true)
-                        } else {
-                            lastAppliedCallRoute = null
-                        }
+        try {
+            val listener = AudioManager.OnModeChangedListener { newMode ->
+                synchronized(lock) {
+                    if (!isMonitoring) return@OnModeChangedListener
+                    if (isVoiceCallMode(newMode)) {
+                        applyVoiceRouteIfInCallLocked(_status.value.activeRoute, force = true)
+                    } else {
+                        lastAppliedCallRoute = null
                     }
                 }
-                audioManager.addOnModeChangedListener(appContext.mainExecutor, listener)
-                modeChangedListener = listener
-            } catch (_: Exception) {
-                modeChangedListener = null
             }
+            audioManager.addOnModeChangedListener(appContext.mainExecutor, listener)
+            modeChangedListener = listener
+        } catch (_: Exception) {
+            modeChangedListener = null
         }
     }
 
     private fun unregisterAudioModeListenerLocked() {
         val existing = modeChangedListener ?: return
         modeChangedListener = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                audioManager.removeOnModeChangedListener(existing as AudioManager.OnModeChangedListener)
-            } catch (_: Exception) {
-                // Ignore
-            }
+        try {
+            audioManager.removeOnModeChangedListener(existing as AudioManager.OnModeChangedListener)
+        } catch (_: Exception) {
+            // Ignore
         }
     }
 
@@ -288,49 +284,28 @@ class SmartDistanceMicController private constructor(context: Context) {
 
         when (route) {
             ActiveVoiceInputRoute.PHONE_MIC -> {
-                // Drop Bluetooth SCO so voice capture uses the phone's crisp bottom mic while
-                // audio continues playing to Monster Aura fit D02.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    try {
-                        audioManager.clearCommunicationDevice()
-                    } catch (_: Exception) {
-                        // Ignore on restricted OEM builds
-                    }
-                }
-                @Suppress("DEPRECATION")
+                // Clear Bluetooth communication device so voice capture uses the phone's crisp bottom mic
+                // while audio continues playing to the connected earbuds.
                 try {
-                    audioManager.stopBluetoothSco()
-                    audioManager.isBluetoothScoOn = false
+                    audioManager.clearCommunicationDevice()
                 } catch (_: Exception) {
-                    // Ignore
+                    // Ignore on restricted OEM builds
                 }
                 lastAppliedCallRoute = ActiveVoiceInputRoute.PHONE_MIC
                 AuraDiagnosticsLog.info("MIC", "Smart Distance Mic -> Phone Mic active (clear call mode)")
             }
 
             ActiveVoiceInputRoute.EARBUD_MIC -> {
-                var routed = false
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    try {
-                        val btCommDevice = audioManager.availableCommunicationDevices.firstOrNull { dev ->
-                            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                                dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                        }
-                        if (btCommDevice != null) {
-                            routed = audioManager.setCommunicationDevice(btCommDevice)
-                        }
-                    } catch (_: Exception) {
-                        routed = false
+                try {
+                    val btCommDevice = audioManager.availableCommunicationDevices.firstOrNull { dev ->
+                        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                     }
-                }
-                if (!routed) {
-                    @Suppress("DEPRECATION")
-                    try {
-                        audioManager.startBluetoothSco()
-                        audioManager.isBluetoothScoOn = true
-                    } catch (_: Exception) {
-                        // Ignore
+                    if (btCommDevice != null) {
+                        audioManager.setCommunicationDevice(btCommDevice)
                     }
+                } catch (_: Exception) {
+                    // Ignore on restricted OEM builds
                 }
                 lastAppliedCallRoute = ActiveVoiceInputRoute.EARBUD_MIC
                 AuraDiagnosticsLog.info("MIC", "Smart Distance Mic -> Earbud Mic active")
@@ -344,11 +319,10 @@ class SmartDistanceMicController private constructor(context: Context) {
     }
 
     private fun hasBluetoothConnectPermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     companion object {

@@ -792,7 +792,7 @@ data class PersistedPrefs(
     val browserDesktopDefault: Boolean = false,
     val browserBookmarks: List<BrowserBookmark> = emptyList(),
     val browserHistory: List<BrowserHistoryEntry> = emptyList(),
-    val browserCustomJs: String = "",
+    val browserDeveloperMode: Boolean = false,
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
@@ -848,7 +848,7 @@ data class AuraPodUiState(
     val browserDesktopDefault: Boolean = false,
     val browserBookmarks: List<BrowserBookmark> = emptyList(),
     val browserHistory: List<BrowserHistoryEntry> = emptyList(),
-    val browserCustomJs: String = "",
+    val browserDeveloperMode: Boolean = false,
     // Utilities & Care state
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,

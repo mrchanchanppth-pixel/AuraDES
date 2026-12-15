@@ -670,7 +670,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onRecordHistory = viewModel::recordBrowserHistory,
                                 onRemoveHistoryEntry = viewModel::removeBrowserHistoryEntry,
                                 onClearHistory = viewModel::clearBrowserHistory,
-                                onSaveCustomJs = viewModel::setBrowserCustomJs,
+                                onToggleDeveloperMode = viewModel::setBrowserDeveloperMode,
                                 onFullscreenChanged = { isBrowserFullscreen = it }
                             )
                         }

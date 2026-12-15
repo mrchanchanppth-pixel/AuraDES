@@ -18,12 +18,12 @@ val hasReleaseSigningSecrets = keystoreBase64Env.isNotEmpty() &&
 
 android {
     namespace = "com.aurades.app"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.aurades.app"
-        minSdk = 28
-        targetSdk = 34
+        minSdk = 31
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
 
@@ -32,7 +32,7 @@ android {
             useSupportLibrary = true
         }
         ndk {
-            abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
+            abiFilters.addAll(listOf("arm64-v8a"))
         }
     }
 

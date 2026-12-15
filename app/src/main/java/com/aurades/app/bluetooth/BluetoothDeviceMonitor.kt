@@ -143,11 +143,10 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
     }
 
     fun hasBluetoothConnectPermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     /**
@@ -569,8 +568,7 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
     private fun isBluetoothAudioOutput(device: AudioDeviceInfo): Boolean {
         return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
     }
 
     private fun Intent.getBluetoothDeviceExtra(): BluetoothDevice? {

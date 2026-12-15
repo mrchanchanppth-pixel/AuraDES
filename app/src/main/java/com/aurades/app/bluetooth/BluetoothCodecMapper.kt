@@ -1,7 +1,6 @@
 package com.aurades.app.bluetooth
 
 import android.media.AudioFormat
-import android.os.Build
 
 data class BluetoothDeviceSummary(
     val name: String,
@@ -87,7 +86,7 @@ object BluetoothCodecMapper {
      */
     fun audioFormatEncodingsToLabel(encodings: IntArray?): String? {
         if (encodings == null || encodings.isEmpty()) return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && encodings.contains(AudioFormat.ENCODING_OPUS)) {
+        if (encodings.contains(AudioFormat.ENCODING_OPUS)) {
             return "Opus"
         }
         val hasAac = encodings.any { enc ->

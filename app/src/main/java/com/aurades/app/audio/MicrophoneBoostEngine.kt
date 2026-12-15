@@ -346,19 +346,10 @@ class MicrophoneBoostEngine(context: Context) {
     }
 
     private fun restoreBluetoothA2dpRoute(reattachMusicDsp: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                audioManager.clearCommunicationDevice()
-            } catch (_: Exception) {
-                // Ignore on OEMs without active comm device
-            }
-        }
-        @Suppress("DEPRECATION")
         try {
-            audioManager.stopBluetoothSco()
-            audioManager.isBluetoothScoOn = false
+            audioManager.clearCommunicationDevice()
         } catch (_: Exception) {
-            // Ignore
+            // Ignore on OEMs without active comm device
         }
         try {
             if (audioManager.mode != AudioManager.MODE_NORMAL) {

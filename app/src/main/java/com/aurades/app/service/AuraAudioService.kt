@@ -496,8 +496,7 @@ class AuraAudioService : Service() {
 
     private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
         return device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
     }
 
     private fun ensureNotificationChannel() {
@@ -515,13 +514,13 @@ class AuraAudioService : Service() {
     }
 
     private fun promoteToForeground(notification: Notification) {
-        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        } else {
-            0
-        }
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
         } catch (_: Exception) {
             // Gracefully handle foreground restriction edge cases
         }

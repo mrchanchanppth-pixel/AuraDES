@@ -296,7 +296,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     browserDesktopDefault = prefs.browserDesktopDefault,
                     browserBookmarks = prefs.browserBookmarks,
                     browserHistory = prefs.browserHistory,
-                    browserCustomJs = prefs.browserCustomJs,
+                    browserDeveloperMode = prefs.browserDeveloperMode,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
                     focusSound = if (focusRunning) focusSvcState.sound else prefs.focusSound,
@@ -314,8 +314,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyImmediately = false
             )
             microphoneBoostEngine.updateConfig(prefs.micBoostMode, prefs.micGain)
-            GeckoBrowserManager.setCustomJsCode(prefs.browserCustomJs, executeImmediately = false)
             val appCtx = getApplication<Application>().applicationContext
+            GeckoBrowserManager.setDeveloperModeEnabled(appCtx, prefs.browserDeveloperMode)
             auraAudioEngine.setDumpDiscoveryEnabled(
                 DumpSessionDiscoverer.isDumpPermissionGranted(appCtx)
             )
@@ -938,10 +938,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.saveBrowserHistory(emptyList()) }
     }
 
-    fun setBrowserCustomJs(script: String) {
-        _uiState.update { it.copy(browserCustomJs = script) }
-        GeckoBrowserManager.setCustomJsCode(script, executeImmediately = true)
-        viewModelScope.launch { repository.setBrowserCustomJs(script) }
+    fun setBrowserDeveloperMode(enabled: Boolean) {
+        _uiState.update { it.copy(browserDeveloperMode = enabled) }
+        GeckoBrowserManager.setDeveloperModeEnabled(
+            getApplication<Application>().applicationContext,
+            enabled
+        )
+        viewModelScope.launch { repository.setBrowserDeveloperMode(enabled) }
     }
 
     fun clearBrowserCacheAndCookies() {
@@ -997,11 +1000,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             val (globalDiag, trackedSessions, virtDiag) = auraAudioEngine.collectDiagnostics()
             val safeVolDiag = safeVolumeController.getDiagnosticsStatus()
 
-            val btGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                ContextCompat.checkSelfPermission(
-                    ctx,
-                    Manifest.permission.BLUETOOTH_CONNECT
-                ) == PackageManager.PERMISSION_GRANTED
+            val btGranted = ContextCompat.checkSelfPermission(
+                ctx,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
             val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(
                     ctx,

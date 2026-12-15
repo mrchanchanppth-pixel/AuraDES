@@ -80,7 +80,6 @@ import com.aurades.app.ui.theme.LocalAuraPalette
  */
 object CorePermissionChecker {
     fun hasBluetoothPermissions(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val connect = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.BLUETOOTH_CONNECT
@@ -215,10 +214,6 @@ fun OnboardingScreen(
     }
 
     fun requestBluetoothPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            refreshRealOsGrants()
-            return
-        }
         val activity = context.findActivity()
         val permanentlyDenied = btPromptAttempted && activity != null &&
             !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.BLUETOOTH_CONNECT) &&
