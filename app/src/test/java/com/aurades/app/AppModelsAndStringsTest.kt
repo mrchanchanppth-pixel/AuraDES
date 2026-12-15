@@ -8,6 +8,7 @@ import com.aurades.app.data.SoundMode
 import com.aurades.app.data.SubBassPreset
 import com.aurades.app.data.SurroundPreset
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.ui.components.EarbudStageMotionSpec
 import com.aurades.app.ui.i18n.EnglishStrings
 import com.aurades.app.ui.i18n.KhmerStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
@@ -111,5 +112,28 @@ class AppModelsAndStringsTest {
             assertTrue(km.micModeLabel(mode).isNotBlank())
             assertTrue(km.micModeDescription(mode).isNotBlank())
         }
+    }
+
+    @Test
+    fun dualEarbudStageMotionSpec_matchesAllFourSoundModeAnimationProfiles() {
+        val natural = EarbudStageMotionSpec.forMode(SoundMode.NATURAL)
+        assertEquals(1.04f, natural.baseScale, 0.001f)
+        assertEquals(0f, natural.rotationYDeg, 0.001f)
+        assertEquals(0f, natural.separationDp, 0.001f)
+
+        val spatial = EarbudStageMotionSpec.forMode(SoundMode.SPATIAL_3D)
+        assertEquals(12f, spatial.rotationYDeg, 0.001f)
+        assertTrue("3D Spatial must expand earbud separation", spatial.separationDp > 0f)
+
+        val ai = EarbudStageMotionSpec.forMode(SoundMode.AI_ADAPTIVE)
+        assertEquals(0.99f, ai.pulseMinScale, 0.001f)
+        assertEquals(1.02f, ai.pulseMaxScale, 0.001f)
+
+        val subBass = EarbudStageMotionSpec.forMode(SoundMode.SUB_BASS_3D)
+        assertEquals(0.97f, subBass.pulseMinScale, 0.001f)
+        assertEquals(1.05f, subBass.pulseMaxScale, 0.001f)
+        assertTrue("Sub-Bass 3D pulse span must exceed AI Adaptive micro-pulse",
+            (subBass.pulseMaxScale - subBass.pulseMinScale) > (ai.pulseMaxScale - ai.pulseMinScale)
+        )
     }
 }

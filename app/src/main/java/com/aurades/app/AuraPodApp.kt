@@ -12,8 +12,11 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -50,6 +53,7 @@ import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
 import com.aurades.app.ui.screens.AppSettingsScreen
 import com.aurades.app.ui.screens.AudioDiagnosticsScreen
+import com.aurades.app.ui.screens.AuraSplashScreen
 import com.aurades.app.ui.screens.BalanceAndCleanerScreen
 import com.aurades.app.ui.screens.ConnectedScreen
 import com.aurades.app.ui.screens.CorePermissionChecker
@@ -95,6 +99,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var askedNotificationPermission by remember { mutableStateOf(false) }
+    var splashAnimationDone by remember { mutableStateOf(false) }
     var coreBtGranted by remember { mutableStateOf(CorePermissionChecker.hasBluetoothPermissions(context)) }
     var coreNotifGranted by remember { mutableStateOf(CorePermissionChecker.hasNotificationPermission(context)) }
     var coreBatteryUnrestricted by remember { mutableStateOf(CorePermissionChecker.isBatteryUnrestricted(context)) }
@@ -564,13 +569,27 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     }
                 }
 
-                // Hardened GitHub Releases OTA Update Modal Overlay
-                ForceUpdateDialog(
-                    state = uiState.updateDialogState,
-                    onUpdateNow = viewModel::startUpdateDownload,
-                    onInstallOrGrantPermission = viewModel::requestInstallPermissionAndInstall,
-                    onExitPreview = viewModel::dismissPreviewUpdate
-                )
+                // Hardened GitHub Releases OTA Update Modal Overlay (shown cleanly after splash)
+                if (splashAnimationDone) {
+                    ForceUpdateDialog(
+                        state = uiState.updateDialogState,
+                        onUpdateNow = viewModel::startUpdateDownload,
+                        onInstallOrGrantPermission = viewModel::requestInstallPermissionAndInstall,
+                        onExitPreview = viewModel::dismissPreviewUpdate
+                    )
+                }
+
+                // Sleek ~1s Apple-style cold-start splash overlay (cross-fades cleanly into live NavHost)
+                AnimatedVisibility(
+                    visible = !splashAnimationDone || !uiState.isLoaded,
+                    exit = fadeOut(
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                    )
+                ) {
+                    AuraSplashScreen(
+                        onSplashFinished = { splashAnimationDone = true }
+                    )
+                }
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,14 +59,27 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aurades.app.data.SoundMode
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Native Apple iOS push-navigation top bar with "< Back" label, centered title,
@@ -99,14 +113,15 @@ fun IosNavigationBar(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp
+                    fontSize = 16.sp
                 ),
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 104.dp)
+                    .padding(start = 88.dp, end = 48.dp)
             )
 
             if (trailingAction != null) {
@@ -524,6 +539,303 @@ fun IosSlidingSegmentedControl(
             }
         }
     }
+}
+
+/**
+ * Apple iOS Control Center / Liquid Glass style pill-shaped 4-tab SOUND MODE selector.
+ * Features a translucent dark glass pill track, crisp vector icon stacked above each label,
+ * and a spring-gliding milky frosted-white glass indicator pill (16%-22% white + top rim highlight,
+ * zero blue fill).
+ */
+@Composable
+fun IosFrostedSoundModeSlider(
+    modes: List<SoundMode>,
+    selectedMode: SoundMode,
+    labelProvider: (SoundMode) -> String,
+    onModeSelected: (SoundMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val count = modes.size.coerceAtLeast(1)
+    val selectedIndex = modes.indexOf(selectedMode).coerceIn(0, count - 1)
+    val outerShape = RoundedCornerShape(28.dp)
+    val innerPillShape = RoundedCornerShape(24.dp)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(outerShape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF212124).copy(alpha = 0.94f),
+                        IosColors.CardSurface.copy(alpha = 0.96f),
+                        Color(0xFF151517).copy(alpha = 0.98f)
+                    )
+                )
+            )
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.06f)
+                    )
+                ),
+                shape = outerShape
+            )
+            .padding(4.dp)
+    ) {
+        val segmentWidth = maxWidth / count
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "frostedModeIndicatorOffset"
+        )
+
+        // Milky frosted-white glass sliding indicator pill (translucent white 16%-22% + 1dp top highlight)
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(innerPillShape)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.44f),
+                            Color.White.copy(alpha = 0.15f),
+                            Color.White.copy(alpha = 0.08f)
+                        )
+                    ),
+                    shape = innerPillShape
+                )
+        )
+
+        // 4 equal-width tabs: crisp custom monochrome vector icon stacked above label
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            modes.forEach { mode ->
+                val isSelected = mode == selectedMode
+                val contentTint by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else Color(0xFF98989F),
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "frostedModeTabTint"
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(innerPillShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onModeSelected(mode) }
+                        .padding(horizontal = 3.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    SoundModeVectorIcon(
+                        mode = mode,
+                        tint = contentTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = labelProvider(mode),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            letterSpacing = 0.sp
+                        ),
+                        color = contentTint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundModeVectorIcon(
+    mode: SoundMode,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        when (mode) {
+            SoundMode.NATURAL -> drawNaturalWaveIcon(tint)
+            SoundMode.SPATIAL_3D -> drawSpatialSunburstIcon(tint)
+            SoundMode.AI_ADAPTIVE -> drawAiNodesIcon(tint)
+            SoundMode.SUB_BASS_3D -> drawSubBassBoltIcon(tint)
+        }
+    }
+}
+
+// 1. Natural: clean acoustic wave / double-helix curve
+private fun DrawScope.drawNaturalWaveIcon(tint: Color) {
+    val w = size.width
+    val h = size.height
+    val cy = h / 2f
+    val amp = h * 0.27f
+    val strokeW = 1.65.dp.toPx()
+
+    val primaryWave = Path().apply {
+        moveTo(w * 0.10f, cy)
+        cubicTo(w * 0.26f, cy - amp * 1.45f, w * 0.36f, cy - amp * 1.45f, w * 0.50f, cy)
+        cubicTo(w * 0.64f, cy + amp * 1.45f, w * 0.74f, cy + amp * 1.45f, w * 0.90f, cy)
+    }
+    val counterWave = Path().apply {
+        moveTo(w * 0.10f, cy)
+        cubicTo(w * 0.26f, cy + amp * 1.15f, w * 0.36f, cy + amp * 1.15f, w * 0.50f, cy)
+        cubicTo(w * 0.64f, cy - amp * 1.15f, w * 0.74f, cy - amp * 1.15f, w * 0.90f, cy)
+    }
+
+    drawPath(
+        path = counterWave,
+        color = tint.copy(alpha = 0.42f),
+        style = Stroke(width = strokeW * 0.85f, cap = StrokeCap.Round)
+    )
+    drawPath(
+        path = primaryWave,
+        color = tint,
+        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+    )
+}
+
+// 2. 3D Spatial: precision spatial sphere surrounded by 8 balanced sunburst rays + orbital arc
+private fun DrawScope.drawSpatialSunburstIcon(tint: Color) {
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val coreR = size.minDimension * 0.15f
+    val innerR = size.minDimension * 0.27f
+    val outerR = size.minDimension * 0.44f
+    val strokeW = 1.55.dp.toPx()
+
+    // Core sphere
+    drawCircle(color = tint, radius = coreR, center = Offset(cx, cy))
+
+    // Subtle 3D orbital ellipse
+    drawOval(
+        color = tint.copy(alpha = 0.40f),
+        topLeft = Offset(cx - outerR * 0.86f, cy - innerR * 0.72f),
+        size = Size(outerR * 1.72f, innerR * 1.44f),
+        style = Stroke(width = 1.1.dp.toPx())
+    )
+
+    // 8 balanced radial spatial rays
+    for (i in 0 until 8) {
+        val angle = (i * PI / 4.0)
+        val rEnd = if (i % 2 == 0) outerR else outerR * 0.84f
+        val start = Offset(
+            x = cx + (innerR * cos(angle)).toFloat(),
+            y = cy + (innerR * sin(angle)).toFloat()
+        )
+        val end = Offset(
+            x = cx + (rEnd * cos(angle)).toFloat(),
+            y = cy + (rEnd * sin(angle)).toFloat()
+        )
+        drawLine(
+            color = tint,
+            start = start,
+            end = end,
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+// 3. AI Adaptive: minimalist interconnected neural/adaptive nodes constellation
+private fun DrawScope.drawAiNodesIcon(tint: Color) {
+    val w = size.width
+    val h = size.height
+    val top = Offset(w * 0.50f, h * 0.19f)
+    val left = Offset(w * 0.21f, h * 0.67f)
+    val right = Offset(w * 0.79f, h * 0.67f)
+    val center = Offset(w * 0.50f, h * 0.52f)
+    val lineW = 1.35.dp.toPx()
+
+    // Connecting adaptive filaments
+    drawLine(tint.copy(alpha = 0.55f), top, left, strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(tint.copy(alpha = 0.55f), top, right, strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(tint.copy(alpha = 0.55f), left, right, strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(tint.copy(alpha = 0.85f), top, center, strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(tint.copy(alpha = 0.85f), left, center, strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(tint.copy(alpha = 0.85f), right, center, strokeWidth = lineW, cap = StrokeCap.Round)
+
+    // Crisp node circles
+    val outerNodeR = w * 0.105f
+    val centerNodeR = w * 0.125f
+    drawCircle(color = tint, radius = outerNodeR, center = top)
+    drawCircle(color = tint, radius = outerNodeR, center = left)
+    drawCircle(color = tint, radius = outerNodeR, center = right)
+    drawCircle(color = tint, radius = centerNodeR, center = center)
+}
+
+// 4. Sub-Bass 3D: crisp lightning bolt flanked by punchy curved bass pulse arcs
+private fun DrawScope.drawSubBassBoltIcon(tint: Color) {
+    val w = size.width
+    val h = size.height
+    val strokeW = 1.5.dp.toPx()
+
+    // Flanking monochrome bass pressure arcs
+    drawArc(
+        color = tint.copy(alpha = 0.45f),
+        startAngle = 142f,
+        sweepAngle = 76f,
+        useCenter = false,
+        topLeft = Offset(w * 0.08f, h * 0.18f),
+        size = Size(w * 0.34f, h * 0.64f),
+        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+    )
+    drawArc(
+        color = tint.copy(alpha = 0.45f),
+        startAngle = -38f,
+        sweepAngle = 76f,
+        useCenter = false,
+        topLeft = Offset(w * 0.58f, h * 0.18f),
+        size = Size(w * 0.34f, h * 0.64f),
+        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+    )
+
+    // Crisp central high-energy bass bolt
+    val bolt = Path().apply {
+        moveTo(w * 0.56f, h * 0.12f)
+        lineTo(w * 0.32f, h * 0.54f)
+        lineTo(w * 0.50f, h * 0.54f)
+        lineTo(w * 0.44f, h * 0.88f)
+        lineTo(w * 0.68f, h * 0.46f)
+        lineTo(w * 0.50f, h * 0.46f)
+        close()
+    }
+    drawPath(path = bolt, color = tint)
+    drawPath(
+        path = bolt,
+        color = tint,
+        style = Stroke(width = strokeW * 0.45f, join = StrokeJoin.Round)
+    )
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.aurades.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,12 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SettingsVoice
@@ -42,20 +43,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.SoundMode
-import com.aurades.app.ui.components.ConnectedGlossyEarbudHero
+import com.aurades.app.ui.components.DualEarbudStageHero
 import com.aurades.app.ui.components.IosBatteryIndicator
+import com.aurades.app.ui.components.IosFrostedSoundModeSlider
 import com.aurades.app.ui.components.IosGroupedCard
 import com.aurades.app.ui.components.IosHairlineDivider
 import com.aurades.app.ui.components.IosNavigationBar
 import com.aurades.app.ui.components.IosSectionHeader
 import com.aurades.app.ui.components.IosSettingsRow
-import com.aurades.app.ui.components.IosSlidingSegmentedControl
 import com.aurades.app.ui.components.IosToggleSwitch
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
@@ -117,67 +119,56 @@ fun ConnectedScreen(
                 .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            // Hero Floating Glossy Black Wireless Earbud
-            ConnectedGlossyEarbudHero(
-                accentColor = palette.accent,
-                size = 148.dp
+            // Live Interactive Dual-Earbud 3D Hero Stage reacting to active SoundMode
+            DualEarbudStageHero(
+                soundMode = uiState.soundMode
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            Text(
-                text = uiState.deviceName,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = Color.White
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
+            // Single ultra-clean connection & battery status line (no duplicate title or mode pill)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.BluetoothConnected,
-                    contentDescription = null,
-                    tint = IosColors.IosGreen,
-                    modifier = Modifier.size(15.dp)
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(IosColors.IosGreen)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(7.dp))
                 val battery = uiState.batteryLevel
                 if (battery != null && battery in 0..100) {
                     Text(
                         text = strings.connectedBatteryTemplate.format(battery),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = Color(0xFFD1D1D6)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     IosBatteryIndicator(levelPercent = battery)
                 } else {
                     Text(
                         text = strings.connectedStatusOnly,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = Color(0xFFD1D1D6)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Strictly Mutually Exclusive 4-Tab Sound Mode Selector (studio modes lock manual rows silently)
+            // Pill-Shaped Milky Frosted-Glass 4-Tab Sound Mode Selector
             Column(modifier = Modifier.fillMaxWidth()) {
                 IosSectionHeader(text = strings.soundModeHeader)
 
-                val modes = SoundMode.entries
-                IosSlidingSegmentedControl(
-                    options = modes.map { strings.soundModeLabel(it) },
-                    selectedIndex = modes.indexOf(uiState.soundMode).coerceAtLeast(0),
-                    onOptionSelected = { index -> onSelectSoundMode(modes[index]) }
+                IosFrostedSoundModeSlider(
+                    modes = SoundMode.entries,
+                    selectedMode = uiState.soundMode,
+                    labelProvider = { strings.soundModeLabel(it) },
+                    onModeSelected = onSelectSoundMode
                 )
             }
 

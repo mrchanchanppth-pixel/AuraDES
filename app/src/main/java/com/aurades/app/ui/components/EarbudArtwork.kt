@@ -3,17 +3,29 @@ package com.aurades.app.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -21,9 +33,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.aurades.app.data.SoundMode
 import com.aurades.app.ui.theme.IosColors
 import kotlin.math.PI
 import kotlin.math.sin
@@ -533,5 +549,635 @@ fun IosBatteryIndicator(
             size = Size(maxFillWidth * clamped, (bodyHeight - innerPadding * 2f).coerceAtLeast(0f)),
             cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
         )
+    }
+}
+
+/**
+ * Pure, unit-testable 3D motion & pulse specification for [DualEarbudStageHero] per [SoundMode].
+ */
+@Immutable
+data class EarbudStageMotionSpec(
+    val baseScale: Float,
+    val rotationYDeg: Float,
+    val separationDp: Float,
+    val pulseMinScale: Float,
+    val pulseMaxScale: Float
+) {
+    companion object {
+        fun forMode(mode: SoundMode): EarbudStageMotionSpec = when (mode) {
+            SoundMode.NATURAL -> EarbudStageMotionSpec(
+                baseScale = 1.04f,
+                rotationYDeg = 0f,
+                separationDp = 0f,
+                pulseMinScale = 1.04f,
+                pulseMaxScale = 1.04f
+            )
+
+            SoundMode.SPATIAL_3D -> EarbudStageMotionSpec(
+                baseScale = 1.00f,
+                rotationYDeg = 12f,
+                separationDp = 9f,
+                pulseMinScale = 1.00f,
+                pulseMaxScale = 1.00f
+            )
+
+            SoundMode.AI_ADAPTIVE -> EarbudStageMotionSpec(
+                baseScale = 1.00f,
+                rotationYDeg = 4f,
+                separationDp = 3f,
+                pulseMinScale = 0.99f,
+                pulseMaxScale = 1.02f
+            )
+
+            SoundMode.SUB_BASS_3D -> EarbudStageMotionSpec(
+                baseScale = 1.00f,
+                rotationYDeg = 7f,
+                separationDp = 6f,
+                pulseMinScale = 0.97f,
+                pulseMaxScale = 1.05f
+            )
+        }
+    }
+}
+
+/**
+ * Screen 3 Hero: Live symmetrical dual-earbud 3D studio showcase with spring-animated
+ * `graphicsLayer` transforms and monochrome frosted silver acoustic waves reacting to [soundMode].
+ */
+@Composable
+fun DualEarbudStageHero(
+    soundMode: SoundMode,
+    modifier: Modifier = Modifier,
+    stageHeight: Dp = 208.dp
+) {
+    val density = LocalDensity.current.density
+    val spec = EarbudStageMotionSpec.forMode(soundMode)
+
+    // Smooth spring physics between modes
+    val motionSpring = spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = Spring.StiffnessLow
+    )
+    val animatedBaseScale by animateFloatAsState(
+        targetValue = spec.baseScale,
+        animationSpec = motionSpring,
+        label = "dualEarbudBaseScale"
+    )
+    val animatedRotationY by animateFloatAsState(
+        targetValue = spec.rotationYDeg,
+        animationSpec = motionSpring,
+        label = "dualEarbudRotationY"
+    )
+    val animatedSeparationDp by animateFloatAsState(
+        targetValue = spec.separationDp,
+        animationSpec = motionSpring,
+        label = "dualEarbudSeparation"
+    )
+
+    // Cross-fade weights for each mode's monochrome acoustic wave canvas
+    val waveCrossfadeSpec = tween<Float>(durationMillis = 360, easing = FastOutSlowInEasing)
+    val naturalWeight by animateFloatAsState(
+        targetValue = if (soundMode == SoundMode.NATURAL) 1f else 0f,
+        animationSpec = waveCrossfadeSpec,
+        label = "naturalWaveWeight"
+    )
+    val spatialWeight by animateFloatAsState(
+        targetValue = if (soundMode == SoundMode.SPATIAL_3D) 1f else 0f,
+        animationSpec = waveCrossfadeSpec,
+        label = "spatialWaveWeight"
+    )
+    val aiWeight by animateFloatAsState(
+        targetValue = if (soundMode == SoundMode.AI_ADAPTIVE) 1f else 0f,
+        animationSpec = waveCrossfadeSpec,
+        label = "aiWaveWeight"
+    )
+    val subBassWeight by animateFloatAsState(
+        targetValue = if (soundMode == SoundMode.SUB_BASS_3D) 1f else 0f,
+        animationSpec = waveCrossfadeSpec,
+        label = "subBassWaveWeight"
+    )
+
+    val infinite = rememberInfiniteTransition(label = "dualEarbudAcousticStage")
+
+    // Gentle vertical hover shared softly across modes
+    val floatDp by infinite.animateFloat(
+        initialValue = -3.2f,
+        targetValue = 3.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dualFloatY"
+    )
+
+    // Natural: calm breathing ring
+    val calmBreath by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "naturalBreath"
+    )
+
+    // 3D Spatial: continuous outward-expanding 3D rings
+    val spatialProgress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spatialRingProgress"
+    )
+
+    // AI Adaptive: smooth fluid equalizer arcs + rhythmic 0.99f..1.02f micro-pulse
+    val aiPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "aiWavePhase"
+    )
+
+    // Sub-Bass 3D: snappy kick-drum attack + deep recoil (0.97f..1.05f) & thick pressure waves
+    val bassProgress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 960, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "subBassCycle"
+    )
+
+    val aiMicroDelta = -0.01f + 0.03f * (0.5f + 0.5f * sin(aiPhase))
+    val kickEnvelope = if (bassProgress < 0.18f) {
+        val t = bassProgress / 0.18f
+        t * t * (3f - 2f * t)
+    } else {
+        val t = (bassProgress - 0.18f) / 0.82f
+        val inv = 1f - t
+        inv * inv * inv
+    }
+    val subBassDelta = -0.03f + 0.08f * kickEnvelope
+    val liveScale = animatedBaseScale + (aiWeight * aiMicroDelta) + (subBassWeight * subBassDelta)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(stageHeight),
+        contentAlignment = Alignment.Center
+    ) {
+        // Layer 1: Monochrome Frosted Silver Studio Glow & Mode-Reactive Acoustic Waves
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val maxRadius = minOf(size.width * 0.46f, size.height * 0.49f)
+
+            // Studio monochrome radial backdrop aura (zero neon tinting)
+            val baseGlowAlpha = 0.13f +
+                naturalWeight * (0.05f * calmBreath) +
+                subBassWeight * (0.10f * kickEnvelope)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = baseGlowAlpha),
+                        Color(0xFFC8C8D0).copy(alpha = baseGlowAlpha * 0.36f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = maxRadius * (1.02f + subBassWeight * 0.10f * kickEnvelope)
+                ),
+                radius = maxRadius * 1.15f,
+                center = Offset(cx, cy)
+            )
+
+            // 1. Natural: calm, slow breathing frosted glow ring
+            if (naturalWeight > 0.01f) {
+                val r = maxRadius * (0.72f + 0.09f * calmBreath)
+                val ringAlpha = (0.12f + 0.11f * calmBreath) * naturalWeight
+                drawCircle(
+                    color = Color.White.copy(alpha = ringAlpha * 0.35f),
+                    radius = r,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 6.dp.toPx())
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = ringAlpha),
+                    radius = r,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+            }
+
+            // 2. 3D Spatial: concentric 3D elliptical & circular frosted silver acoustic rings expanding outward
+            if (spatialWeight > 0.01f) {
+                val phases = floatArrayOf(
+                    spatialProgress,
+                    (spatialProgress + 0.333f) % 1f,
+                    (spatialProgress + 0.666f) % 1f
+                )
+                for (phase in phases) {
+                    val rx = maxRadius * (0.48f + 0.68f * phase)
+                    val ry = maxRadius * (0.36f + 0.54f * phase)
+                    val fade = (1f - phase) * (1f - phase)
+                    val alpha = (fade * 0.36f * spatialWeight).coerceIn(0f, 0.40f)
+                    if (alpha > 0.005f) {
+                        drawOval(
+                            color = Color.White.copy(alpha = alpha * 0.35f),
+                            topLeft = Offset(cx - rx, cy - ry),
+                            size = Size(rx * 2f, ry * 2f),
+                            style = Stroke(width = 4.dp.toPx())
+                        )
+                        drawOval(
+                            color = Color(0xFFE5E5EA).copy(alpha = alpha),
+                            topLeft = Offset(cx - rx, cy - ry),
+                            size = Size(rx * 2f, ry * 2f),
+                            style = Stroke(width = 1.3.dp.toPx())
+                        )
+                    }
+                }
+                // Subtle horizontal 3D orbital perspective ring
+                val orbitRx = maxRadius * 0.96f
+                val orbitRy = maxRadius * 0.28f
+                drawOval(
+                    color = Color.White.copy(alpha = 0.14f * spatialWeight),
+                    topLeft = Offset(cx - orbitRx, cy - orbitRy + 12.dp.toPx()),
+                    size = Size(orbitRx * 2f, orbitRy * 2f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+
+            // 3. AI Adaptive: fluid symmetrical monochrome equalizer wave arcs reacting smoothly
+            if (aiWeight > 0.01f) {
+                val arcCount = 4
+                for (i in 0 until arcCount) {
+                    val harmonic = 0.5f + 0.5f * sin(aiPhase + i * 0.95f)
+                    val radius = maxRadius * (0.56f + i * 0.14f)
+                    val sweep = (36f + 34f * harmonic)
+                    val alpha = ((0.34f - i * 0.06f) * (0.65f + 0.35f * harmonic) * aiWeight)
+                        .coerceIn(0f, 0.38f)
+                    val strokeW = (2.1f - i * 0.25f).dp.toPx()
+
+                    // Left arc
+                    drawArc(
+                        color = Color.White.copy(alpha = alpha),
+                        startAngle = 180f - sweep / 2f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(cx - radius, cy - radius * 0.88f),
+                        size = Size(radius * 2f, radius * 1.76f),
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    )
+                    // Right arc
+                    drawArc(
+                        color = Color.White.copy(alpha = alpha),
+                        startAngle = -sweep / 2f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(cx - radius, cy - radius * 0.88f),
+                        size = Size(radius * 2f, radius * 1.76f),
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            // 4. Sub-Bass 3D: thick, layered monochrome acoustic pressure waves radiating outward
+            if (subBassWeight > 0.01f) {
+                val waves = floatArrayOf(bassProgress, (bassProgress + 0.5f) % 1f)
+                for (wave in waves) {
+                    val eased = 1f - (1f - wave) * (1f - wave)
+                    val r = maxRadius * (0.40f + 0.72f * eased)
+                    val fade = (1f - wave) * (1f - wave)
+                    val coreAlpha = (fade * 0.40f * subBassWeight).coerceIn(0f, 0.44f)
+                    if (coreAlpha > 0.005f) {
+                        // Thick layered pressure halo
+                        drawCircle(
+                            color = Color.White.copy(alpha = coreAlpha * 0.28f),
+                            radius = r,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = (9.5f - 4f * wave).dp.toPx())
+                        )
+                        // Mid pressure band
+                        drawCircle(
+                            color = Color(0xFFDCDCE2).copy(alpha = coreAlpha * 0.65f),
+                            radius = r,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = (3.4f - 1.2f * wave).dp.toPx())
+                        )
+                        // Sharp monochrome acoustic wavefront crest
+                        drawCircle(
+                            color = Color.White.copy(alpha = coreAlpha),
+                            radius = r + 1.5.dp.toPx(),
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                    }
+                }
+            }
+        }
+
+        // Layer 2: Symmetrical Left & Right 3D Studio Earbuds with independent graphicsLayer physics
+        val floatPx = floatDp * density
+        val sepPx = animatedSeparationDp * density
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Earbud
+            Canvas(
+                modifier = Modifier
+                    .size(width = 92.dp, height = 138.dp)
+                    .graphicsLayer {
+                        cameraDistance = 12f * density
+                        scaleX = liveScale
+                        scaleY = liveScale
+                        rotationY = animatedRotationY
+                        translationX = -sepPx
+                        translationY = floatPx
+                    }
+            ) {
+                drawStudioEarbud(
+                    center = Offset(size.width * 0.52f, size.height * 0.49f),
+                    unitScale = size.height / 138.dp.toPx(),
+                    isRight = false
+                )
+            }
+
+            // Right Earbud (true symmetrical mirror)
+            Canvas(
+                modifier = Modifier
+                    .size(width = 92.dp, height = 138.dp)
+                    .graphicsLayer {
+                        cameraDistance = 12f * density
+                        scaleX = liveScale
+                        scaleY = liveScale
+                        rotationY = -animatedRotationY
+                        translationX = sepPx
+                        translationY = floatPx
+                    }
+            ) {
+                drawStudioEarbud(
+                    center = Offset(size.width * 0.48f, size.height * 0.49f),
+                    unitScale = size.height / 138.dp.toPx(),
+                    isRight = true
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Symmetrical studio dual-earbud emblem used on the Apple-style animated launch splash screen.
+ */
+@Composable
+fun DualEarbudSplashEmblem(
+    modifier: Modifier = Modifier,
+    width: Dp = 154.dp,
+    height: Dp = 112.dp
+) {
+    Canvas(modifier = modifier.size(width = width, height = height)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val unitScale = size.height / 128.dp.toPx()
+
+        // Subtle monochrome ambient studio aura behind the emblem
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.04f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = size.minDimension * 0.62f
+            ),
+            radius = size.minDimension * 0.62f,
+            center = Offset(cx, cy)
+        )
+
+        drawStudioEarbud(
+            center = Offset(cx - 32.dp.toPx() * unitScale, cy + 1.dp.toPx()),
+            unitScale = unitScale,
+            isRight = false
+        )
+        drawStudioEarbud(
+            center = Offset(cx + 32.dp.toPx() * unitScale, cy + 1.dp.toPx()),
+            unitScale = unitScale,
+            isRight = true
+        )
+    }
+}
+
+/**
+ * High-craft monochrome studio obsidian/platinum wireless earbud vector renderer.
+ * Draws the Left earbud natively and mirrors cleanly across the vertical axis when [isRight] is true.
+ */
+private fun DrawScope.drawStudioEarbud(
+    center: Offset,
+    unitScale: Float,
+    isRight: Boolean
+) {
+    val drawBody: DrawScope.() -> Unit = {
+        val s = unitScale * density
+        val cx = center.x
+        val cy = center.y
+
+        // 0. Soft floating studio floor reflection beneath stem
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(cx - 6f * s, cy + 54f * s),
+                radius = 18f * s
+            ),
+            topLeft = Offset(cx - 22f * s, cy + 50f * s),
+            size = Size(32f * s, 8f * s)
+        )
+
+        // 1. Contoured dark silicone ear tip (angled inward-right on left bud)
+        val tipCenter = Offset(cx + 18f * s, cy - 17f * s)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF4C4C52),
+                    Color(0xFF222225),
+                    Color(0xFF0E0E10)
+                ),
+                center = Offset(tipCenter.x - 3f * s, tipCenter.y - 4f * s),
+                radius = 15f * s
+            ),
+            topLeft = Offset(tipCenter.x - 11.5f * s, tipCenter.y - 12.5f * s),
+            size = Size(23f * s, 25f * s)
+        )
+        drawOval(
+            color = Color.White.copy(alpha = 0.24f),
+            topLeft = Offset(tipCenter.x - 11.5f * s, tipCenter.y - 12.5f * s),
+            size = Size(23f * s, 25f * s),
+            style = Stroke(width = 0.9f * s)
+        )
+        // Dark acoustic mesh opening inside silicone ear tip
+        drawOval(
+            color = Color(0xFF08080A),
+            topLeft = Offset(tipCenter.x + 1.5f * s, tipCenter.y - 6.5f * s),
+            size = Size(7.5f * s, 13f * s)
+        )
+        drawOval(
+            color = Color(0xFF3A3A3F),
+            topLeft = Offset(tipCenter.x + 1.5f * s, tipCenter.y - 6.5f * s),
+            size = Size(7.5f * s, 13f * s),
+            style = Stroke(width = 0.7f * s)
+        )
+
+        // 2. Sculpted glossy obsidian housing head
+        val headCenter = Offset(cx - 1f * s, cy - 17f * s)
+        val headRx = 20.5f * s
+        val headRy = 19.5f * s
+
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF7A7A82),
+                    Color(0xFF2E2E32),
+                    Color(0xFF141416),
+                    Color(0xFF09090B)
+                ),
+                center = Offset(headCenter.x - 6f * s, headCenter.y - 7f * s),
+                radius = headRx * 1.45f
+            ),
+            topLeft = Offset(headCenter.x - headRx, headCenter.y - headRy),
+            size = Size(headRx * 2f, headRy * 2f)
+        )
+
+        // Crisp studio key-light rim arc along top-outer contour
+        drawArc(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.88f),
+                    Color.White.copy(alpha = 0.20f),
+                    Color.Transparent
+                ),
+                start = Offset(headCenter.x - headRx, headCenter.y - headRy),
+                end = Offset(headCenter.x + headRx, headCenter.y + headRy)
+            ),
+            startAngle = 195f,
+            sweepAngle = 128f,
+            useCenter = false,
+            topLeft = Offset(headCenter.x - headRx + 1.1f * s, headCenter.y - headRy + 1.1f * s),
+            size = Size((headRx - 1.1f * s) * 2f, (headRy - 1.1f * s) * 2f),
+            style = Stroke(width = 2.0f * s, cap = StrokeCap.Round)
+        )
+
+        // Subtle rim definition separating dark housing from pure OLED black
+        drawOval(
+            color = Color.White.copy(alpha = 0.16f),
+            topLeft = Offset(headCenter.x - headRx, headCenter.y - headRy),
+            size = Size(headRx * 2f, headRy * 2f),
+            style = Stroke(width = 0.85f * s)
+        )
+
+        // Optical in-ear sensor pill + dark acoustic vent grille
+        drawRoundRect(
+            color = Color(0xFF070709),
+            topLeft = Offset(headCenter.x + 2.5f * s, headCenter.y - 6.5f * s),
+            size = Size(5.5f * s, 9.5f * s),
+            cornerRadius = CornerRadius(3f * s, 3f * s)
+        )
+        drawRoundRect(
+            color = Color(0xFF424248),
+            topLeft = Offset(headCenter.x + 2.5f * s, headCenter.y - 6.5f * s),
+            size = Size(5.5f * s, 9.5f * s),
+            cornerRadius = CornerRadius(3f * s, 3f * s),
+            style = Stroke(width = 0.7f * s)
+        )
+
+        // 3. Sculpted tapered downward stem
+        val stemPath = Path().apply {
+            moveTo(cx - 14f * s, cy - 8f * s)
+            lineTo(cx - 1.5f * s, cy - 11f * s)
+            lineTo(cx - 6.5f * s, cy + 37f * s)
+            cubicTo(
+                cx - 7.5f * s, cy + 43.5f * s,
+                cx - 17.5f * s, cy + 43.5f * s,
+                cx - 18.5f * s, cy + 36.5f * s
+            )
+            close()
+        }
+
+        drawPath(
+            path = stemPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF5A5A60),
+                    Color(0xFF202024),
+                    Color(0xFF0E0E10),
+                    Color(0xFF2E2E33)
+                ),
+                start = Offset(cx - 19f * s, cy + 10f * s),
+                end = Offset(cx - 1f * s, cy + 16f * s)
+            )
+        )
+
+        drawPath(
+            path = stemPath,
+            color = Color.White.copy(alpha = 0.24f),
+            style = Stroke(width = 0.9f * s)
+        )
+
+        // 4. Vertical platinum specular highlight strip along stem outer edge
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.80f),
+                    Color.White.copy(alpha = 0.32f),
+                    Color.White.copy(alpha = 0.14f)
+                ),
+                start = Offset(cx - 13.8f * s, cy - 2f * s),
+                end = Offset(cx - 16.0f * s, cy + 32f * s)
+            ),
+            start = Offset(cx - 13.8f * s, cy - 2f * s),
+            end = Offset(cx - 16.0f * s, cy + 32f * s),
+            strokeWidth = 2.0f * s,
+            cap = StrokeCap.Round
+        )
+
+        // Recessed force-sensor / touch strip
+        drawRoundRect(
+            color = Color(0xFF0B0B0D),
+            topLeft = Offset(cx - 11.2f * s, cy + 6f * s),
+            size = Size(3.2f * s, 14f * s),
+            cornerRadius = CornerRadius(1.6f * s, 1.6f * s)
+        )
+
+        // 5. Brushed silver metallic charging tip cap at stem base
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFB4B4BC),
+                    Color(0xFF5A5A60),
+                    Color(0xFF8E8E96)
+                ),
+                start = Offset(cx - 18f * s, cy + 37f * s),
+                end = Offset(cx - 7f * s, cy + 42f * s)
+            ),
+            topLeft = Offset(cx - 17.5f * s, cy + 36.5f * s),
+            size = Size(10.2f * s, 5.2f * s),
+            cornerRadius = CornerRadius(2.6f * s, 2.6f * s)
+        )
+    }
+
+    if (isRight) {
+        scale(scaleX = -1f, scaleY = 1f, pivot = center) {
+            drawBody()
+        }
+    } else {
+        drawBody()
     }
 }
