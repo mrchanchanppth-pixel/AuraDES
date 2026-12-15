@@ -346,6 +346,107 @@ enum class FocusSoundOption(val id: String) {
     }
 }
 
+enum class MainTab {
+    AURAPOD,
+    BROWSER
+}
+
+data class BrowserBookmark(
+    val id: String,
+    val title: String,
+    val url: String
+)
+
+/**
+ * Pure, R8-safe JSON codec for persisting user-added In-App Browser bookmarks in DataStore.
+ */
+object BrowserBookmarkCodec {
+    fun encode(bookmarks: List<BrowserBookmark>): String {
+        val arr = org.json.JSONArray()
+        for (item in bookmarks) {
+            val obj = org.json.JSONObject()
+            obj.put("id", item.id)
+            obj.put("title", item.title)
+            obj.put("url", item.url)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun decode(rawJson: String?): List<BrowserBookmark> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    if (id.isNotEmpty() && title.isNotEmpty() && url.isNotEmpty()) {
+                        add(BrowserBookmark(id = id, title = title, url = url))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun normalizeInputToUrl(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return "https://www.google.com"
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return trimmed
+        }
+        val looksLikeDomain = !trimmed.contains(" ") && trimmed.contains(".")
+        return if (looksLikeDomain) {
+            "https://$trimmed"
+        } else {
+            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+            "https://www.google.com/search?q=$encoded"
+        }
+    }
+}
+
+/**
+ * Pure, unit-testable back-navigation state machine preventing auto-redirect loops when
+ * returning from the connected Sound Control screen to the Device Overview screen.
+ */
+object MainNavigationPolicy {
+    fun shouldAutoOpenConnected(
+        isBluetoothConnected: Boolean,
+        userNavigatedBack: Boolean,
+        currentRoute: String?,
+        scanningRoute: String = "scanning"
+    ): Boolean {
+        return isBluetoothConnected && !userNavigatedBack && currentRoute == scanningRoute
+    }
+
+    fun shouldForceReturnToScanningOnDisconnect(
+        isBluetoothConnected: Boolean,
+        currentRoute: String?,
+        connectedRoute: String = "connected"
+    ): Boolean {
+        if (isBluetoothConnected || currentRoute == null) return false
+        return currentRoute == connectedRoute ||
+            currentRoute.startsWith("tuning_") ||
+            currentRoute.startsWith("utility_")
+    }
+
+    fun nextUserNavigatedBackFlag(
+        wasConnected: Boolean,
+        isConnectedNow: Boolean,
+        currentFlag: Boolean
+    ): Boolean {
+        // Reset flag whenever Bluetooth physically disconnects so the next fresh connection auto-opens cleanly
+        if (!isConnectedNow) return false
+        if (!wasConnected && isConnectedNow) return false
+        return currentFlag
+    }
+}
+
 data class CustomFocusTrack(
     val id: String,
     val displayName: String,
@@ -582,8 +683,12 @@ data class PersistedPrefs(
     val sidetoneEnabled: Boolean = false,
     val smartMicMode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE,
     val autoConnect: Boolean = true,
+    val universalBluetoothEnabled: Boolean = false,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
+    val browserBackgroundAudio: Boolean = true,
+    val browserDesktopDefault: Boolean = false,
+    val browserBookmarks: List<BrowserBookmark> = emptyList(),
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
@@ -632,8 +737,12 @@ data class AuraPodUiState(
     val smartMicMode: SmartMicRoutingMode = SmartMicRoutingMode.AUTO_DISTANCE,
     val smartMicStatus: SmartDistanceMicStatus = SmartDistanceMicStatus(),
     val autoConnect: Boolean = true,
+    val universalBluetoothEnabled: Boolean = false,
     val forceAacHd: Boolean = true,
     val backgroundService: Boolean = true,
+    val browserBackgroundAudio: Boolean = true,
+    val browserDesktopDefault: Boolean = false,
+    val browserBookmarks: List<BrowserBookmark> = emptyList(),
     // Utilities & Care state
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,

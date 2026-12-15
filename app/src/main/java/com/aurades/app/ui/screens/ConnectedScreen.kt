@@ -409,7 +409,8 @@ fun ConnectedScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(30.dp))
+            // Bottom clearance above floating AuraPod | Browser switcher
+            Spacer(modifier = Modifier.height(104.dp))
         }
         }
     }

@@ -63,6 +63,15 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
     @Volatile
     private var isStarted: Boolean = false
 
+    @Volatile
+    private var universalBluetoothEnabled: Boolean = false
+
+    fun setUniversalBluetoothEnabled(enabled: Boolean) {
+        if (universalBluetoothEnabled == enabled) return
+        universalBluetoothEnabled = enabled
+        refresh()
+    }
+
     private val _state = MutableStateFlow(BluetoothConnectionSnapshot())
     val state: StateFlow<BluetoothConnectionSnapshot> = _state.asStateFlow()
 
@@ -269,7 +278,11 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
                 val routeName = BluetoothCodecMapper.normalizeDeviceName(audioBtOutput.productName?.toString())
                     .takeIf { it.isNotBlank() }
                 val routeAddress = audioBtOutput.address.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
-                val targetAura = BluetoothCodecMapper.isTargetAuraConnected(true, routeName)
+                val targetAura = BluetoothCodecMapper.isTargetAuraConnected(
+                    isBluetoothEnabled = true,
+                    connectedDeviceName = routeName,
+                    universalMode = universalBluetoothEnabled
+                )
                 activeDeviceAddressInternal = routeAddress
                 val codec = BluetoothCodecMapper.audioFormatEncodingsToLabel(audioBtOutput.encodings)
                 _state.value = BluetoothConnectionSnapshot(
@@ -314,7 +327,11 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         } ?: audioBtOutput?.productName?.toString()?.let {
             BluetoothCodecMapper.normalizeDeviceName(it).takeIf { n -> n.isNotBlank() }
         }
-        val targetAuraConnected = isConnected && BluetoothCodecMapper.isTargetAuraConnected(true, connectedName)
+        val targetAuraConnected = isConnected && BluetoothCodecMapper.isTargetAuraConnected(
+            isBluetoothEnabled = true,
+            connectedDeviceName = connectedName,
+            universalMode = universalBluetoothEnabled
+        )
         val connectedAddress = activeConnectedDevice?.address
             ?: audioBtOutput?.address?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
         activeDeviceAddressInternal = if (targetAuraConnected) connectedAddress else null

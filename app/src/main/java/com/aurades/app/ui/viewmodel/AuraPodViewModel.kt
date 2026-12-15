@@ -3,9 +3,13 @@ package com.aurades.app.ui.viewmodel
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,6 +31,8 @@ import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
+import com.aurades.app.data.BrowserBookmark
+import com.aurades.app.data.BrowserBookmarkCodec
 import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.ManualCheckStatus
@@ -77,6 +83,9 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private val _diagnosticsSnapshot = MutableStateFlow(AudioDiagnosticsSnapshot())
     val diagnosticsSnapshot: StateFlow<AudioDiagnosticsSnapshot> = _diagnosticsSnapshot.asStateFlow()
     val diagnosticsLogs: StateFlow<List<DiagnosticLogEntry>> = AuraDiagnosticsLog.entries
+
+    private val _browserClearCacheToken = MutableStateFlow(0)
+    val browserClearCacheToken: StateFlow<Int> = _browserClearCacheToken.asStateFlow()
 
     private var downloadJob: Job? = null
     private var statusClearJob: Job? = null
@@ -210,6 +219,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private fun hydrateInitialState() {
         viewModelScope.launch {
             val prefs = repository.loadInitialPreferences()
+            bluetoothMonitor.setUniversalBluetoothEnabled(prefs.universalBluetoothEnabled)
             val isAi = prefs.soundMode == SoundMode.AI_ADAPTIVE
             val initialGenre = AiGenreProfile.PHONK_VANNDA
 
@@ -279,8 +289,12 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     smartMicMode = prefs.smartMicMode,
                     smartMicStatus = smartDistanceMicController.status.value.copy(mode = prefs.smartMicMode),
                     autoConnect = prefs.autoConnect,
+                    universalBluetoothEnabled = prefs.universalBluetoothEnabled,
                     forceAacHd = prefs.forceAacHd,
                     backgroundService = prefs.backgroundService,
+                    browserBackgroundAudio = prefs.browserBackgroundAudio,
+                    browserDesktopDefault = prefs.browserDesktopDefault,
+                    browserBookmarks = prefs.browserBookmarks,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
                     focusSound = if (focusRunning) focusSvcState.sound else prefs.focusSound,
@@ -843,6 +857,74 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun setAutoConnect(enabled: Boolean) {
         _uiState.update { it.copy(autoConnect = enabled) }
         viewModelScope.launch { repository.setAutoConnect(enabled) }
+    }
+
+    fun setUniversalBluetoothEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(universalBluetoothEnabled = enabled) }
+        bluetoothMonitor.setUniversalBluetoothEnabled(enabled)
+        viewModelScope.launch { repository.setUniversalBluetoothEnabled(enabled) }
+    }
+
+    fun openBluetoothSettings() {
+        val context = getApplication<Application>().applicationContext
+        try {
+            val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // Ignore on restricted builds
+        }
+    }
+
+    // --- In-App Browser Preferences & Bookmarks ---
+
+    fun setBrowserBackgroundAudio(enabled: Boolean) {
+        _uiState.update { it.copy(browserBackgroundAudio = enabled) }
+        viewModelScope.launch { repository.setBrowserBackgroundAudio(enabled) }
+    }
+
+    fun setBrowserDesktopDefault(enabled: Boolean) {
+        _uiState.update { it.copy(browserDesktopDefault = enabled) }
+        viewModelScope.launch { repository.setBrowserDesktopDefault(enabled) }
+    }
+
+    fun addBrowserBookmark(title: String, rawUrl: String) {
+        val normalizedUrl = BrowserBookmarkCodec.normalizeInputToUrl(rawUrl)
+        val cleanTitle = title.trim().ifEmpty { normalizedUrl }
+        val current = _uiState.value.browserBookmarks
+        if (current.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
+            return
+        }
+        val updated = current + BrowserBookmark(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle.take(36),
+            url = normalizedUrl
+        )
+        _uiState.update { it.copy(browserBookmarks = updated) }
+        viewModelScope.launch { repository.saveBrowserBookmarks(updated) }
+    }
+
+    fun removeBrowserBookmark(id: String) {
+        val updated = _uiState.value.browserBookmarks.filterNot { it.id == id }
+        _uiState.update { it.copy(browserBookmarks = updated) }
+        viewModelScope.launch { repository.saveBrowserBookmarks(updated) }
+    }
+
+    fun clearBrowserCacheAndCookies() {
+        try {
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeAllCookies(null)
+            cookieManager.flush()
+        } catch (_: Exception) {
+            // Ignore if WebView provider unavailable
+        }
+        try {
+            WebStorage.getInstance().deleteAllData()
+        } catch (_: Exception) {
+            // Ignore
+        }
+        _browserClearCacheToken.value = _browserClearCacheToken.value + 1
     }
 
     // --- Screen 4: App Settings & Language ---

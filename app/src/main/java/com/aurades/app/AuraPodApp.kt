@@ -2,7 +2,9 @@ package com.aurades.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -24,6 +27,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -32,9 +38,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -47,14 +56,18 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aurades.app.data.FocusSoundOption
+import com.aurades.app.data.MainNavigationPolicy
+import com.aurades.app.data.MainTab
 import com.aurades.app.data.PermissionGateLogic
 import com.aurades.app.data.SleepTimerPreset
+import com.aurades.app.ui.components.IosFloatingTabSwitcher
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.i18n.stringsForLanguage
 import com.aurades.app.ui.screens.AppSettingsScreen
 import com.aurades.app.ui.screens.AudioDiagnosticsScreen
 import com.aurades.app.ui.screens.AuraSplashScreen
 import com.aurades.app.ui.screens.BalanceAndCleanerScreen
+import com.aurades.app.ui.screens.BrowserScreen
 import com.aurades.app.ui.screens.ConnectedScreen
 import com.aurades.app.ui.screens.CorePermissionChecker
 import com.aurades.app.ui.screens.FocusSoundsScreen
@@ -94,6 +107,7 @@ object AuraRoutes {
 @Composable
 fun AuraPodApp(viewModel: AuraPodViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val browserClearCacheToken by viewModel.browserClearCacheToken.collectAsStateWithLifecycle()
     val strings = stringsForLanguage(uiState.language)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -103,6 +117,12 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
     var coreBtGranted by remember { mutableStateOf(CorePermissionChecker.hasBluetoothPermissions(context)) }
     var coreNotifGranted by remember { mutableStateOf(CorePermissionChecker.hasNotificationPermission(context)) }
     var coreBatteryUnrestricted by remember { mutableStateOf(CorePermissionChecker.isBatteryUnrestricted(context)) }
+
+    // Back-navigation loop guard & floating AuraPod | Browser switcher state
+    var userNavigatedBack by remember { mutableStateOf(false) }
+    var selectedMainTab by remember { mutableStateOf(MainTab.AURAPOD) }
+    var browserEverOpened by remember { mutableStateOf(false) }
+    var isBrowserFullscreen by remember { mutableStateOf(false) }
 
     fun refreshCoreOsGrants() {
         coreBtGranted = CorePermissionChecker.hasBluetoothPermissions(context)
@@ -163,6 +183,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     .background(IosColors.PureBlack)
             ) {
                 if (uiState.isLoaded) {
+                    var wasBluetoothConnected by remember { mutableStateOf(uiState.isRealBluetoothConnected) }
                     val navController = rememberNavController()
                     val currentBackStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = currentBackStackEntry?.destination?.route
@@ -172,15 +193,28 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         else -> AuraRoutes.SCANNING
                     }
 
-                    // Strict OS Permission Gate + Real Bluetooth Connection Gate
+                    // Strict OS Permission Gate + Loop-Free Bluetooth Connection Gate
                     LaunchedEffect(
                         currentRoute,
                         needsPermissionGate,
-                        uiState.isRealBluetoothConnected
+                        uiState.isRealBluetoothConnected,
+                        userNavigatedBack
                     ) {
+                        val updatedNavBack = MainNavigationPolicy.nextUserNavigatedBackFlag(
+                            wasConnected = wasBluetoothConnected,
+                            isConnectedNow = uiState.isRealBluetoothConnected,
+                            currentFlag = userNavigatedBack
+                        )
+                        wasBluetoothConnected = uiState.isRealBluetoothConnected
+                        if (updatedNavBack != userNavigatedBack) {
+                            userNavigatedBack = updatedNavBack
+                        }
+
                         if (currentRoute == null) return@LaunchedEffect
 
                         if (needsPermissionGate) {
+                            selectedMainTab = MainTab.AURAPOD
+                            isBrowserFullscreen = false
                             if (currentRoute != AuraRoutes.ONBOARDING) {
                                 navController.navigate(AuraRoutes.ONBOARDING) {
                                     popUpTo(0) { inclusive = true }
@@ -190,22 +224,26 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             return@LaunchedEffect
                         }
 
-                        if (uiState.isRealBluetoothConnected) {
-                            if (currentRoute == AuraRoutes.SCANNING) {
-                                navController.navigate(AuraRoutes.CONNECTED) {
-                                    popUpTo(AuraRoutes.SCANNING) { inclusive = true }
-                                    launchSingleTop = true
-                                }
+                        if (MainNavigationPolicy.shouldAutoOpenConnected(
+                                isBluetoothConnected = uiState.isRealBluetoothConnected,
+                                userNavigatedBack = updatedNavBack,
+                                currentRoute = currentRoute,
+                                scanningRoute = AuraRoutes.SCANNING
+                            )
+                        ) {
+                            navController.navigate(AuraRoutes.CONNECTED) {
+                                popUpTo(AuraRoutes.SCANNING) { inclusive = true }
+                                launchSingleTop = true
                             }
-                        } else {
-                            val isOnDeviceFlow = currentRoute == AuraRoutes.CONNECTED ||
-                                currentRoute.startsWith("tuning_") ||
-                                currentRoute.startsWith("utility_")
-                            if (isOnDeviceFlow) {
-                                navController.navigate(AuraRoutes.SCANNING) {
-                                    popUpTo(0) { inclusive = true }
-                                    launchSingleTop = true
-                                }
+                        } else if (MainNavigationPolicy.shouldForceReturnToScanningOnDisconnect(
+                                isBluetoothConnected = uiState.isRealBluetoothConnected,
+                                currentRoute = currentRoute,
+                                connectedRoute = AuraRoutes.CONNECTED
+                            )
+                        ) {
+                            navController.navigate(AuraRoutes.SCANNING) {
+                                popUpTo(0) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     }
@@ -260,27 +298,49 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         }
 
                         composable(AuraRoutes.SCANNING) {
+                            BackHandler(enabled = selectedMainTab == MainTab.AURAPOD) {
+                                context.findHostActivity()?.moveTaskToBack(true)
+                            }
                             ScanningScreen(
                                 uiState = uiState,
                                 onOpenSettings = {
                                     navController.navigate(AuraRoutes.SETTINGS_FROM_HOME) {
                                         launchSingleTop = true
                                     }
+                                },
+                                onOpenSoundControls = {
+                                    if (uiState.isRealBluetoothConnected) {
+                                        userNavigatedBack = false
+                                        navController.navigate(AuraRoutes.CONNECTED) {
+                                            popUpTo(AuraRoutes.SCANNING) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onOpenBluetoothSettings = viewModel::openBluetoothSettings,
+                                onForgetDevice = {
+                                    userNavigatedBack = false
+                                    viewModel.forgetDevice {
+                                        // State update immediately transitions Device Overview to scanning radar
+                                    }
                                 }
                             )
                         }
 
                         composable(AuraRoutes.CONNECTED) {
+                            val navigateBackToOverview: () -> Unit = {
+                                userNavigatedBack = true
+                                navController.navigate(AuraRoutes.SCANNING) {
+                                    popUpTo(AuraRoutes.CONNECTED) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                            BackHandler(enabled = selectedMainTab == MainTab.AURAPOD) {
+                                navigateBackToOverview()
+                            }
                             ConnectedScreen(
                                 uiState = uiState,
-                                onBackToDevices = {
-                                    if (!uiState.isRealBluetoothConnected) {
-                                        navController.navigate(AuraRoutes.SCANNING) {
-                                            popUpTo(0) { inclusive = true }
-                                            launchSingleTop = true
-                                        }
-                                    }
-                                },
+                                onBackToDevices = navigateBackToOverview,
                                 onOpenSettings = {
                                     navController.navigate(AuraRoutes.SETTINGS_FROM_DEVICE) {
                                         launchSingleTop = true
@@ -330,6 +390,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onRenameDevice = viewModel::renameDevice,
                                 onToggleAutoConnect = viewModel::setAutoConnect,
                                 onForgetDevice = {
+                                    userNavigatedBack = false
                                     viewModel.forgetDevice {
                                         navController.navigate(AuraRoutes.SCANNING) {
                                             popUpTo(0) { inclusive = true }
@@ -511,12 +572,21 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                             AppSettingsScreen(
                                 uiState = uiState,
                                 backLabel = backLabel,
+                                isBatteryUnrestricted = coreBatteryUnrestricted,
                                 onBack = { navController.popBackStack() },
                                 onSelectAccentColor = viewModel::setAccentColor,
                                 onOpenLanguage = {
                                     navController.navigate(AuraRoutes.LANGUAGE) {
                                         launchSingleTop = true
                                     }
+                                },
+                                onToggleAutoConnect = viewModel::setAutoConnect,
+                                onToggleUniversalBluetooth = viewModel::setUniversalBluetoothEnabled,
+                                onToggleBrowserBackgroundAudio = viewModel::setBrowserBackgroundAudio,
+                                onToggleBrowserDesktopDefault = viewModel::setBrowserDesktopDefault,
+                                onClearBrowserCacheAndCookies = viewModel::clearBrowserCacheAndCookies,
+                                onOpenBatteryUnrestrictedGuard = {
+                                    requestIgnoreBatteryOptimizationsSafely(context)
                                 },
                                 onToggleForceAacHd = viewModel::setForceAacHd,
                                 onToggleBackgroundService = { enabled ->
@@ -540,6 +610,9 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
                                 onOpenHiddenUpdatePreview = viewModel::openForceUpdatePreview,
                                 onResetOnboarding = {
+                                    userNavigatedBack = false
+                                    selectedMainTab = MainTab.AURAPOD
+                                    isBrowserFullscreen = false
                                     viewModel.resetOnboarding {
                                         navController.navigate(AuraRoutes.ONBOARDING) {
                                             popUpTo(0) { inclusive = true }
@@ -567,6 +640,59 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onRefresh = viewModel::refreshDiagnostics
                             )
                         }
+                    }
+
+                    val isOnMainTabRoute = currentRoute == AuraRoutes.SCANNING ||
+                        currentRoute == AuraRoutes.CONNECTED
+                    val isBrowserVisible = browserEverOpened &&
+                        selectedMainTab == MainTab.BROWSER &&
+                        !needsPermissionGate &&
+                        isOnMainTabRoute
+                    val showFloatingTabSwitcher = !needsPermissionGate &&
+                        isOnMainTabRoute &&
+                        !isBrowserFullscreen
+
+                    // Persistent lazily-mounted In-App Browser keeping background audio alive across tab switches
+                    if (browserEverOpened && !needsPermissionGate) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset(x = if (isBrowserVisible) 0.dp else 10000.dp)
+                                .graphicsLayer { alpha = if (isBrowserVisible) 1f else 0f }
+                        ) {
+                            BrowserScreen(
+                                uiState = uiState,
+                                isVisibleTab = isBrowserVisible,
+                                clearCacheSignal = browserClearCacheToken,
+                                onSwitchToAuraPod = { selectedMainTab = MainTab.AURAPOD },
+                                onAddBookmark = viewModel::addBrowserBookmark,
+                                onRemoveBookmark = viewModel::removeBrowserBookmark,
+                                onFullscreenChanged = { isBrowserFullscreen = it }
+                            )
+                        }
+                    }
+
+                    // Floating bottom iOS frosted-glass switcher (AuraPod | Browser)
+                    AnimatedVisibility(
+                        visible = showFloatingTabSwitcher,
+                        enter = fadeIn(animationSpec = tween(180)),
+                        exit = fadeOut(animationSpec = tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        IosFloatingTabSwitcher(
+                            selectedTab = selectedMainTab,
+                            auraPodLabel = strings.appBrandTitle,
+                            browserLabel = strings.tabBrowserLabel,
+                            onSelectTab = { tab ->
+                                if (tab == MainTab.BROWSER) {
+                                    browserEverOpened = true
+                                }
+                                selectedMainTab = tab
+                            }
+                        )
                     }
                 }
 
@@ -635,4 +761,10 @@ private fun resolveDocumentDisplayName(context: Context, uri: Uri): String {
         ?: uri.lastPathSegment?.substringAfterLast('/')
         ?: "Custom Audio"
     return raw.substringBeforeLast('.', raw).ifBlank { raw }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

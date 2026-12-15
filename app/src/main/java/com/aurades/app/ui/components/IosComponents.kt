@@ -44,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aurades.app.data.MainTab
 import com.aurades.app.data.SoundMode
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
@@ -1163,6 +1166,141 @@ fun IosSlider(
                         shape = CircleShape
                     )
             )
+        }
+    }
+}
+
+/**
+ * Floating bottom Apple iOS Frosted-Glass pill switcher (`AuraPod` | `Browser`) with
+ * spring-gliding milky frosted-white glass indicator and zero neon clutter.
+ */
+@Composable
+fun IosFloatingTabSwitcher(
+    selectedTab: MainTab,
+    auraPodLabel: String,
+    browserLabel: String,
+    onSelectTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf(MainTab.AURAPOD, MainTab.BROWSER)
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val outerShape = RoundedCornerShape(28.dp)
+    val innerShape = RoundedCornerShape(24.dp)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .width(236.dp)
+            .height(52.dp)
+            .shadow(
+                elevation = 14.dp,
+                shape = outerShape,
+                ambientColor = Color.Black,
+                spotColor = Color.Black
+            )
+            .clip(outerShape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF28282C).copy(alpha = 0.86f),
+                        Color(0xFF141416).copy(alpha = 0.92f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.06f)
+                    )
+                ),
+                shape = outerShape
+            )
+            .padding(4.dp)
+    ) {
+        val segmentWidth = maxWidth / 2
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "floatingTabPillOffset"
+        )
+
+        // Milky frosted-white sliding pill thumb
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(innerShape)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.15f)
+                        )
+                    )
+                )
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.08f)
+                        )
+                    ),
+                    shape = innerShape
+                )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val isSelected = tab == selectedTab
+                val tint by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else Color(0xFF98989F),
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "floatingTabTint"
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(innerShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelectTab(tab) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (tab == MainTab.AURAPOD) {
+                            Icons.Rounded.Headphones
+                        } else {
+                            Icons.Rounded.Language
+                        },
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (tab == MainTab.AURAPOD) auraPodLabel else browserLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }

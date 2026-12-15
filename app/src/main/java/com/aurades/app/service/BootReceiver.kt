@@ -74,6 +74,7 @@ class BootReceiver : BroadcastReceiver() {
                 )
 
                 val btMonitor = BluetoothDeviceMonitor.getInstance(appContext)
+                btMonitor.setUniversalBluetoothEnabled(prefs.universalBluetoothEnabled)
                 btMonitor.startMonitoring()
                 if (btMonitor.isTargetAuraConnectedNow()) {
                     engine.setDspProcessingEnabled(true)

@@ -298,6 +298,8 @@ class AuraAudioService : Service() {
         serviceScope.launch {
             try {
                 val prefs = PreferencesRepository(applicationContext).loadInitialPreferences()
+                BluetoothDeviceMonitor.getInstance(applicationContext)
+                    .setUniversalBluetoothEnabled(prefs.universalBluetoothEnabled)
                 activeSoundMode = prefs.soundMode
 
                 val effectiveSubBass = when (prefs.soundMode) {

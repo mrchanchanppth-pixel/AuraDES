@@ -47,8 +47,12 @@ class PreferencesRepository(private val context: Context) {
         val SIDETONE_ENABLED = booleanPreferencesKey("sidetone_enabled")
         val SMART_MIC_MODE = stringPreferencesKey("smart_mic_mode")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
+        val UNIVERSAL_BT_ENABLED = booleanPreferencesKey("universal_bt_enabled")
         val FORCE_AAC_HD = booleanPreferencesKey("force_aac_hd")
         val BACKGROUND_SERVICE = booleanPreferencesKey("background_service")
+        val BROWSER_BG_AUDIO = booleanPreferencesKey("browser_bg_audio")
+        val BROWSER_DESKTOP_DEFAULT = booleanPreferencesKey("browser_desktop_default")
+        val BROWSER_BOOKMARKS_JSON = stringPreferencesKey("browser_bookmarks_json")
         val SAFE_VOLUME_ENABLED = booleanPreferencesKey("safe_volume_enabled")
         val SAFE_VOLUME_LIMIT = intPreferencesKey("safe_volume_limit")
         val FOCUS_SOUND = stringPreferencesKey("focus_sound")
@@ -132,8 +136,12 @@ class PreferencesRepository(private val context: Context) {
                 sidetoneEnabled = prefs[Keys.SIDETONE_ENABLED] ?: false,
                 smartMicMode = SmartMicRoutingMode.fromId(prefs[Keys.SMART_MIC_MODE]),
                 autoConnect = prefs[Keys.AUTO_CONNECT] ?: true,
+                universalBluetoothEnabled = prefs[Keys.UNIVERSAL_BT_ENABLED] ?: false,
                 forceAacHd = prefs[Keys.FORCE_AAC_HD] ?: true,
                 backgroundService = prefs[Keys.BACKGROUND_SERVICE] ?: true,
+                browserBackgroundAudio = prefs[Keys.BROWSER_BG_AUDIO] ?: true,
+                browserDesktopDefault = prefs[Keys.BROWSER_DESKTOP_DEFAULT] ?: false,
+                browserBookmarks = BrowserBookmarkCodec.decode(prefs[Keys.BROWSER_BOOKMARKS_JSON]),
                 safeVolumeEnabled = prefs[Keys.SAFE_VOLUME_ENABLED] ?: true,
                 safeVolumeLimit = UtilityHelpers.clampSafeVolume(prefs[Keys.SAFE_VOLUME_LIMIT] ?: 85),
                 focusSound = FocusSoundOption.fromId(prefs[Keys.FOCUS_SOUND]),
@@ -261,12 +269,30 @@ class PreferencesRepository(private val context: Context) {
         context.auraPodDataStore.edit { it[Keys.AUTO_CONNECT] = enabled }
     }
 
+    suspend fun setUniversalBluetoothEnabled(enabled: Boolean) {
+        context.auraPodDataStore.edit { it[Keys.UNIVERSAL_BT_ENABLED] = enabled }
+    }
+
     suspend fun setForceAacHd(enabled: Boolean) {
         context.auraPodDataStore.edit { it[Keys.FORCE_AAC_HD] = enabled }
     }
 
     suspend fun setBackgroundService(enabled: Boolean) {
         context.auraPodDataStore.edit { it[Keys.BACKGROUND_SERVICE] = enabled }
+    }
+
+    suspend fun setBrowserBackgroundAudio(enabled: Boolean) {
+        context.auraPodDataStore.edit { it[Keys.BROWSER_BG_AUDIO] = enabled }
+    }
+
+    suspend fun setBrowserDesktopDefault(enabled: Boolean) {
+        context.auraPodDataStore.edit { it[Keys.BROWSER_DESKTOP_DEFAULT] = enabled }
+    }
+
+    suspend fun saveBrowserBookmarks(bookmarks: List<BrowserBookmark>) {
+        context.auraPodDataStore.edit {
+            it[Keys.BROWSER_BOOKMARKS_JSON] = BrowserBookmarkCodec.encode(bookmarks)
+        }
     }
 
     suspend fun setBatteryOptimizationPrompted(prompted: Boolean) {

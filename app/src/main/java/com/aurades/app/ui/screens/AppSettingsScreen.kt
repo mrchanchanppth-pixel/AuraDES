@@ -28,17 +28,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,14 +71,22 @@ import com.aurades.app.ui.components.IosToggleSwitch
 import com.aurades.app.ui.i18n.LocalAppStrings
 import com.aurades.app.ui.theme.IosColors
 import com.aurades.app.ui.theme.LocalAuraPalette
+import kotlinx.coroutines.delay
 
 @Composable
 fun AppSettingsScreen(
     uiState: AuraPodUiState,
     backLabel: String,
+    isBatteryUnrestricted: Boolean,
     onBack: () -> Unit,
     onSelectAccentColor: (AccentColorOption) -> Unit,
     onOpenLanguage: () -> Unit,
+    onToggleAutoConnect: (Boolean) -> Unit,
+    onToggleUniversalBluetooth: (Boolean) -> Unit,
+    onToggleBrowserBackgroundAudio: (Boolean) -> Unit,
+    onToggleBrowserDesktopDefault: (Boolean) -> Unit,
+    onClearBrowserCacheAndCookies: () -> Unit,
+    onOpenBatteryUnrestrictedGuard: () -> Unit,
     onToggleForceAacHd: (Boolean) -> Unit,
     onToggleBackgroundService: (Boolean) -> Unit,
     onOpenAudioDiagnostics: () -> Unit,
@@ -86,6 +99,15 @@ fun AppSettingsScreen(
 
     // Hidden 5-tap developer gesture on footer to preview the Force Update modal
     var footerTapCount by remember { mutableIntStateOf(0) }
+    var showClearBrowserConfirm by remember { mutableStateOf(false) }
+    var browserDataClearedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(browserDataClearedFeedback) {
+        if (browserDataClearedFeedback) {
+            delay(2800L)
+            browserDataClearedFeedback = false
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -175,19 +197,102 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 3. AUDIO ENGINE
-            IosSectionHeader(text = strings.audioEngineHeader)
+            // 3. DEVICE CONNECTIVITY
+            IosSectionHeader(text = strings.deviceConnectivityHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
-                    title = strings.forceAacHdLabel,
+                    title = strings.automaticConnectionLabel,
                     trailingContent = {
                         IosToggleSwitch(
-                            checked = uiState.forceAacHd,
-                            onCheckedChange = onToggleForceAacHd,
+                            checked = uiState.autoConnect,
+                            onCheckedChange = onToggleAutoConnect,
                             checkedTrackColor = IosColors.IosGreen
                         )
                     },
-                    onClick = { onToggleForceAacHd(!uiState.forceAacHd) }
+                    onClick = { onToggleAutoConnect(!uiState.autoConnect) }
+                )
+
+                IosHairlineDivider(startIndent = 16.dp)
+
+                IosSettingsRow(
+                    title = strings.universalBluetoothLabel,
+                    subtitle = strings.universalBluetoothSubtitle,
+                    trailingContent = {
+                        IosToggleSwitch(
+                            checked = uiState.universalBluetoothEnabled,
+                            onCheckedChange = onToggleUniversalBluetooth,
+                            checkedTrackColor = IosColors.IosGreen
+                        )
+                    },
+                    onClick = { onToggleUniversalBluetooth(!uiState.universalBluetoothEnabled) }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // 4. IN-APP BROWSER
+            IosSectionHeader(text = strings.inAppBrowserHeader)
+            IosGroupedCard(cornerRadius = 16.dp) {
+                IosSettingsRow(
+                    title = strings.browserBgAudioLabel,
+                    subtitle = strings.browserBgAudioSubtitle,
+                    trailingContent = {
+                        IosToggleSwitch(
+                            checked = uiState.browserBackgroundAudio,
+                            onCheckedChange = onToggleBrowserBackgroundAudio,
+                            checkedTrackColor = IosColors.IosGreen
+                        )
+                    },
+                    onClick = { onToggleBrowserBackgroundAudio(!uiState.browserBackgroundAudio) }
+                )
+
+                IosHairlineDivider(startIndent = 16.dp)
+
+                IosSettingsRow(
+                    title = strings.browserDesktopDefaultLabel,
+                    subtitle = strings.browserDesktopDefaultSubtitle,
+                    trailingContent = {
+                        IosToggleSwitch(
+                            checked = uiState.browserDesktopDefault,
+                            onCheckedChange = onToggleBrowserDesktopDefault,
+                            checkedTrackColor = IosColors.IosGreen
+                        )
+                    },
+                    onClick = { onToggleBrowserDesktopDefault(!uiState.browserDesktopDefault) }
+                )
+
+                IosHairlineDivider(startIndent = 16.dp)
+
+                IosSettingsRow(
+                    title = strings.clearBrowserDataLabel,
+                    valueText = if (browserDataClearedFeedback) strings.browserDataClearedStatus else null,
+                    titleColor = if (browserDataClearedFeedback) IosColors.IosGreen else Color.White,
+                    onClick = { showClearBrowserConfirm = true }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // 5. BATTERY & BACKGROUND SERVICE
+            IosSectionHeader(text = strings.batteryAndServiceHeader)
+            IosGroupedCard(cornerRadius = 16.dp) {
+                IosSettingsRow(
+                    title = strings.batteryUnrestrictedGuardLabel,
+                    trailingContent = {
+                        Text(
+                            text = if (isBatteryUnrestricted) {
+                                strings.batteryUnrestrictedAllowedValue
+                            } else {
+                                strings.batteryUnrestrictedConfigureValue
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = if (isBatteryUnrestricted) IosColors.IosGreen else palette.accent
+                        )
+                    },
+                    onClick = onOpenBatteryUnrestrictedGuard
                 )
 
                 IosHairlineDivider(startIndent = 16.dp)
@@ -207,9 +312,31 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 4. SYSTEM & UPDATES (Clean consumer UI — no raw debug rows)
-            IosSectionHeader(text = strings.systemAndUpdatesHeader)
+            // 6. AUDIO ENGINE & SYSTEM
+            IosSectionHeader(text = strings.audioEngineAndSystemHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
+                IosSettingsRow(
+                    title = strings.forceAacHdLabel,
+                    trailingContent = {
+                        IosToggleSwitch(
+                            checked = uiState.forceAacHd,
+                            onCheckedChange = onToggleForceAacHd,
+                            checkedTrackColor = IosColors.IosGreen
+                        )
+                    },
+                    onClick = { onToggleForceAacHd(!uiState.forceAacHd) }
+                )
+
+                IosHairlineDivider(startIndent = 16.dp)
+
+                IosSettingsRow(
+                    title = strings.audioDiagnosticsLabel,
+                    showChevron = true,
+                    onClick = onOpenAudioDiagnostics
+                )
+
+                IosHairlineDivider(startIndent = 16.dp)
+
                 Column(modifier = Modifier.fillMaxWidth()) {
                     IosSettingsRow(
                         title = strings.checkForUpdatesLabel,
@@ -301,15 +428,7 @@ fun AppSettingsScreen(
 
                 IosHairlineDivider(startIndent = 16.dp)
 
-                IosSettingsRow(
-                    title = strings.audioDiagnosticsLabel,
-                    showChevron = true,
-                    onClick = onOpenAudioDiagnostics
-                )
-
-                IosHairlineDivider(startIndent = 16.dp)
-
-                // Clean Reset Onboarding action row (no misleading chevron)
+                // Clean Run Setup Wizard action row (no misleading chevron)
                 IosSettingsRow(
                     title = strings.resetOnboardingLabel,
                     titleColor = IosColors.DestructiveRed,
@@ -342,6 +461,45 @@ fun AppSettingsScreen(
             )
         }
         }
+    }
+
+    if (showClearBrowserConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearBrowserConfirm = false },
+            containerColor = IosColors.CardSurface,
+            titleContentColor = Color.White,
+            textContentColor = palette.textSecondary,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = strings.clearBrowserDataConfirmTitle,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(text = strings.clearBrowserDataConfirmMessage)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearBrowserConfirm = false
+                        onClearBrowserCacheAndCookies()
+                        browserDataClearedFeedback = true
+                    }
+                ) {
+                    Text(
+                        text = strings.clearBrowserDataAction,
+                        color = IosColors.DestructiveRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearBrowserConfirm = false }) {
+                    Text(text = strings.cancel, color = palette.textSecondary)
+                }
+            }
+        )
     }
 }
 

@@ -42,10 +42,19 @@ object BluetoothCodecMapper {
 
     /**
      * Pure connection gate: DSP & persistent notification are strictly active ONLY when
-     * Bluetooth is ON AND Monster Aura fit D02 is actively connected.
+     * Bluetooth is ON AND either Monster Aura fit D02 is connected or [universalMode] is enabled
+     * with any connected Bluetooth audio device.
      */
-    fun isTargetAuraConnected(isBluetoothEnabled: Boolean, connectedDeviceName: String?): Boolean {
-        return isBluetoothEnabled && isTargetAuraDevice(connectedDeviceName)
+    fun isTargetAuraConnected(
+        isBluetoothEnabled: Boolean,
+        connectedDeviceName: String?,
+        universalMode: Boolean = false
+    ): Boolean {
+        if (!isBluetoothEnabled) return false
+        if (universalMode) {
+            return normalizeDeviceName(connectedDeviceName).isNotEmpty()
+        }
+        return isTargetAuraDevice(connectedDeviceName)
     }
 
     /**
