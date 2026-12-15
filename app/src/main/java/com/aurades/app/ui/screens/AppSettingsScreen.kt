@@ -198,7 +198,7 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // 3. DEVICE CONNECTIVITY
-            IosSectionHeader(text = strings.deviceConnectivityHeader)
+            IosSectionHeader(text = strings.browser.deviceConnectivityHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
                     title = strings.automaticConnectionLabel,
@@ -215,8 +215,8 @@ fun AppSettingsScreen(
                 IosHairlineDivider(startIndent = 16.dp)
 
                 IosSettingsRow(
-                    title = strings.universalBluetoothLabel,
-                    subtitle = strings.universalBluetoothSubtitle,
+                    title = strings.browser.universalBluetoothLabel,
+                    subtitle = strings.browser.universalBluetoothSubtitle,
                     trailingContent = {
                         IosToggleSwitch(
                             checked = uiState.universalBluetoothEnabled,
@@ -231,11 +231,11 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // 4. IN-APP BROWSER
-            IosSectionHeader(text = strings.inAppBrowserHeader)
+            IosSectionHeader(text = strings.browser.inAppBrowserHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
-                    title = strings.browserBgAudioLabel,
-                    subtitle = strings.browserBgAudioSubtitle,
+                    title = strings.browser.browserBgAudioLabel,
+                    subtitle = strings.browser.browserBgAudioSubtitle,
                     trailingContent = {
                         IosToggleSwitch(
                             checked = uiState.browserBackgroundAudio,
@@ -249,8 +249,8 @@ fun AppSettingsScreen(
                 IosHairlineDivider(startIndent = 16.dp)
 
                 IosSettingsRow(
-                    title = strings.browserDesktopDefaultLabel,
-                    subtitle = strings.browserDesktopDefaultSubtitle,
+                    title = strings.browser.browserDesktopDefaultLabel,
+                    subtitle = strings.browser.browserDesktopDefaultSubtitle,
                     trailingContent = {
                         IosToggleSwitch(
                             checked = uiState.browserDesktopDefault,
@@ -264,8 +264,8 @@ fun AppSettingsScreen(
                 IosHairlineDivider(startIndent = 16.dp)
 
                 IosSettingsRow(
-                    title = strings.clearBrowserDataLabel,
-                    valueText = if (browserDataClearedFeedback) strings.browserDataClearedStatus else null,
+                    title = strings.browser.clearBrowserDataLabel,
+                    valueText = if (browserDataClearedFeedback) strings.browser.browserDataClearedStatus else null,
                     titleColor = if (browserDataClearedFeedback) IosColors.IosGreen else Color.White,
                     onClick = { showClearBrowserConfirm = true }
                 )
@@ -274,16 +274,16 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // 5. BATTERY & BACKGROUND SERVICE
-            IosSectionHeader(text = strings.batteryAndServiceHeader)
+            IosSectionHeader(text = strings.browser.batteryAndServiceHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
-                    title = strings.batteryUnrestrictedGuardLabel,
+                    title = strings.browser.batteryUnrestrictedGuardLabel,
                     trailingContent = {
                         Text(
                             text = if (isBatteryUnrestricted) {
-                                strings.batteryUnrestrictedAllowedValue
+                                strings.browser.batteryUnrestrictedAllowedValue
                             } else {
-                                strings.batteryUnrestrictedConfigureValue
+                                strings.browser.batteryUnrestrictedConfigureValue
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 14.5.sp,
@@ -313,7 +313,7 @@ fun AppSettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // 6. AUDIO ENGINE & SYSTEM
-            IosSectionHeader(text = strings.audioEngineAndSystemHeader)
+            IosSectionHeader(text = strings.browser.audioEngineAndSystemHeader)
             IosGroupedCard(cornerRadius = 16.dp) {
                 IosSettingsRow(
                     title = strings.forceAacHdLabel,
@@ -472,12 +472,12 @@ fun AppSettingsScreen(
             shape = RoundedCornerShape(20.dp),
             title = {
                 Text(
-                    text = strings.clearBrowserDataConfirmTitle,
+                    text = strings.browser.clearBrowserDataConfirmTitle,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
-                Text(text = strings.clearBrowserDataConfirmMessage)
+                Text(text = strings.browser.clearBrowserDataConfirmMessage)
             },
             confirmButton = {
                 TextButton(
@@ -488,7 +488,7 @@ fun AppSettingsScreen(
                     }
                 ) {
                     Text(
-                        text = strings.clearBrowserDataAction,
+                        text = strings.browser.clearBrowserDataAction,
                         color = IosColors.DestructiveRed,
                         fontWeight = FontWeight.SemiBold
                     )

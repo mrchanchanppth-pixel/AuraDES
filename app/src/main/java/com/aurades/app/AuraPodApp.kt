@@ -667,6 +667,10 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                 onSwitchToAuraPod = { selectedMainTab = MainTab.AURAPOD },
                                 onAddBookmark = viewModel::addBrowserBookmark,
                                 onRemoveBookmark = viewModel::removeBrowserBookmark,
+                                onRecordHistory = viewModel::recordBrowserHistory,
+                                onRemoveHistoryEntry = viewModel::removeBrowserHistoryEntry,
+                                onClearHistory = viewModel::clearBrowserHistory,
+                                onSaveCustomJs = viewModel::setBrowserCustomJs,
                                 onFullscreenChanged = { isBrowserFullscreen = it }
                             )
                         }
@@ -685,7 +689,7 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         IosFloatingTabSwitcher(
                             selectedTab = selectedMainTab,
                             auraPodLabel = strings.appBrandTitle,
-                            browserLabel = strings.tabBrowserLabel,
+                            browserLabel = strings.browser.tabBrowserLabel,
                             onSelectTab = { tab ->
                                 if (tab == MainTab.BROWSER) {
                                     browserEverOpened = true

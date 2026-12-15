@@ -53,6 +53,8 @@ class PreferencesRepository(private val context: Context) {
         val BROWSER_BG_AUDIO = booleanPreferencesKey("browser_bg_audio")
         val BROWSER_DESKTOP_DEFAULT = booleanPreferencesKey("browser_desktop_default")
         val BROWSER_BOOKMARKS_JSON = stringPreferencesKey("browser_bookmarks_json")
+        val BROWSER_HISTORY_JSON = stringPreferencesKey("browser_history_json")
+        val BROWSER_CUSTOM_JS = stringPreferencesKey("browser_custom_js")
         val SAFE_VOLUME_ENABLED = booleanPreferencesKey("safe_volume_enabled")
         val SAFE_VOLUME_LIMIT = intPreferencesKey("safe_volume_limit")
         val FOCUS_SOUND = stringPreferencesKey("focus_sound")
@@ -142,6 +144,8 @@ class PreferencesRepository(private val context: Context) {
                 browserBackgroundAudio = prefs[Keys.BROWSER_BG_AUDIO] ?: true,
                 browserDesktopDefault = prefs[Keys.BROWSER_DESKTOP_DEFAULT] ?: false,
                 browserBookmarks = BrowserBookmarkCodec.decode(prefs[Keys.BROWSER_BOOKMARKS_JSON]),
+                browserHistory = BrowserHistoryCodec.decode(prefs[Keys.BROWSER_HISTORY_JSON]),
+                browserCustomJs = prefs[Keys.BROWSER_CUSTOM_JS] ?: "",
                 safeVolumeEnabled = prefs[Keys.SAFE_VOLUME_ENABLED] ?: true,
                 safeVolumeLimit = UtilityHelpers.clampSafeVolume(prefs[Keys.SAFE_VOLUME_LIMIT] ?: 85),
                 focusSound = FocusSoundOption.fromId(prefs[Keys.FOCUS_SOUND]),
@@ -292,6 +296,18 @@ class PreferencesRepository(private val context: Context) {
     suspend fun saveBrowserBookmarks(bookmarks: List<BrowserBookmark>) {
         context.auraPodDataStore.edit {
             it[Keys.BROWSER_BOOKMARKS_JSON] = BrowserBookmarkCodec.encode(bookmarks)
+        }
+    }
+
+    suspend fun saveBrowserHistory(history: List<BrowserHistoryEntry>) {
+        context.auraPodDataStore.edit {
+            it[Keys.BROWSER_HISTORY_JSON] = BrowserHistoryCodec.encode(history)
+        }
+    }
+
+    suspend fun setBrowserCustomJs(script: String) {
+        context.auraPodDataStore.edit {
+            it[Keys.BROWSER_CUSTOM_JS] = script
         }
     }
 

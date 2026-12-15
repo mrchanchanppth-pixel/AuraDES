@@ -137,7 +137,7 @@ fun ScanningScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     IosSectionHeader(
-                        text = strings.connectedDeviceOverviewHeader,
+                        text = strings.browser.connectedDeviceOverviewHeader,
                         modifier = Modifier.align(Alignment.Start)
                     )
 
@@ -206,7 +206,7 @@ fun ScanningScreen(
                             Spacer(modifier = Modifier.height(20.dp))
 
                             IosPillButton(
-                                text = strings.openSoundControlsButton,
+                                text = strings.browser.openSoundControlsButton,
                                 onClick = onOpenSoundControls,
                                 containerColor = palette.accent,
                                 contentColor = Color.White,
@@ -220,7 +220,7 @@ fun ScanningScreen(
 
                     IosGroupedCard(cornerRadius = 16.dp) {
                         IosSettingsRow(
-                            title = strings.scanAndSwitchBluetoothLabel,
+                            title = strings.browser.scanAndSwitchBluetoothLabel,
                             showChevron = true,
                             leadingIcon = {
                                 Icon(

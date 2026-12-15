@@ -8,8 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,12 +25,14 @@ import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SmartDistanceMicController
 import com.aurades.app.audio.SpeakerCleanerEngine
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
+import com.aurades.app.browser.GeckoBrowserManager
 import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
 import com.aurades.app.data.BrowserBookmark
 import com.aurades.app.data.BrowserBookmarkCodec
+import com.aurades.app.data.BrowserHistoryCodec
 import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.ManualCheckStatus
@@ -295,6 +295,8 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     browserBackgroundAudio = prefs.browserBackgroundAudio,
                     browserDesktopDefault = prefs.browserDesktopDefault,
                     browserBookmarks = prefs.browserBookmarks,
+                    browserHistory = prefs.browserHistory,
+                    browserCustomJs = prefs.browserCustomJs,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
                     focusSound = if (focusRunning) focusSvcState.sound else prefs.focusSound,
@@ -312,6 +314,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                 applyImmediately = false
             )
             microphoneBoostEngine.updateConfig(prefs.micBoostMode, prefs.micGain)
+            GeckoBrowserManager.setCustomJsCode(prefs.browserCustomJs, executeImmediately = false)
             val appCtx = getApplication<Application>().applicationContext
             auraAudioEngine.setDumpDiscoveryEnabled(
                 DumpSessionDiscoverer.isDumpPermissionGranted(appCtx)
@@ -911,19 +914,38 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.saveBrowserBookmarks(updated) }
     }
 
+    fun recordBrowserHistory(title: String?, url: String) {
+        val current = _uiState.value.browserHistory
+        val updated = BrowserHistoryCodec.recordVisit(
+            existing = current,
+            title = title,
+            url = url,
+            timestampMs = System.currentTimeMillis()
+        )
+        if (updated == current) return
+        _uiState.update { it.copy(browserHistory = updated) }
+        viewModelScope.launch { repository.saveBrowserHistory(updated) }
+    }
+
+    fun removeBrowserHistoryEntry(id: String) {
+        val updated = _uiState.value.browserHistory.filterNot { it.id == id }
+        _uiState.update { it.copy(browserHistory = updated) }
+        viewModelScope.launch { repository.saveBrowserHistory(updated) }
+    }
+
+    fun clearBrowserHistory() {
+        _uiState.update { it.copy(browserHistory = emptyList()) }
+        viewModelScope.launch { repository.saveBrowserHistory(emptyList()) }
+    }
+
+    fun setBrowserCustomJs(script: String) {
+        _uiState.update { it.copy(browserCustomJs = script) }
+        GeckoBrowserManager.setCustomJsCode(script, executeImmediately = true)
+        viewModelScope.launch { repository.setBrowserCustomJs(script) }
+    }
+
     fun clearBrowserCacheAndCookies() {
-        try {
-            val cookieManager = CookieManager.getInstance()
-            cookieManager.removeAllCookies(null)
-            cookieManager.flush()
-        } catch (_: Exception) {
-            // Ignore if WebView provider unavailable
-        }
-        try {
-            WebStorage.getInstance().deleteAllData()
-        } catch (_: Exception) {
-            // Ignore
-        }
+        GeckoBrowserManager.clearCacheAndCookies()
         _browserClearCacheToken.value = _browserClearCacheToken.value + 1
     }
 

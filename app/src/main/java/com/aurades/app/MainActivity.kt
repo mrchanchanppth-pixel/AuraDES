@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.aurades.app.browser.GeckoBrowserManager
 import com.aurades.app.ui.viewmodel.AuraPodViewModel
 
 class MainActivity : ComponentActivity() {
@@ -20,6 +21,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+
+        // Pre-warm GeckoView runtime & bundled uBlock Origin silently in background
+        GeckoBrowserManager.prewarm(applicationContext)
 
         setContent {
             AuraPodApp(viewModel = viewModel)

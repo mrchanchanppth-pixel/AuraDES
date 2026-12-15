@@ -357,6 +357,108 @@ data class BrowserBookmark(
     val url: String
 )
 
+data class BrowserHistoryEntry(
+    val id: String,
+    val title: String,
+    val url: String,
+    val visitedAtMs: Long
+)
+
+/**
+ * Pure, R8-safe JSON codec and visit recorder for locally persisted browsing history.
+ */
+object BrowserHistoryCodec {
+    const val MAX_HISTORY_ENTRIES = 200
+
+    fun encode(entries: List<BrowserHistoryEntry>): String {
+        val arr = org.json.JSONArray()
+        for (item in entries.take(MAX_HISTORY_ENTRIES)) {
+            val obj = org.json.JSONObject()
+            obj.put("id", item.id)
+            obj.put("title", item.title)
+            obj.put("url", item.url)
+            obj.put("visitedAtMs", item.visitedAtMs)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun decode(rawJson: String?): List<BrowserHistoryEntry> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    val visitedAt = obj.optLong("visitedAtMs", 0L)
+                    if (id.isNotEmpty() && url.isNotEmpty() && visitedAt > 0L) {
+                        add(
+                            BrowserHistoryEntry(
+                                id = id,
+                                title = title.ifEmpty { extractHostLabel(url) },
+                                url = url,
+                                visitedAtMs = visitedAt
+                            )
+                        )
+                    }
+                }
+            }.take(MAX_HISTORY_ENTRIES)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun recordVisit(
+        existing: List<BrowserHistoryEntry>,
+        title: String?,
+        url: String,
+        timestampMs: Long,
+        idGenerator: () -> String = { java.util.UUID.randomUUID().toString() }
+    ): List<BrowserHistoryEntry> {
+        val trimmedUrl = url.trim()
+        val lower = trimmedUrl.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return existing
+        }
+        val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() && it != "about:blank" }
+            ?: extractHostLabel(trimmedUrl)
+
+        val head = existing.firstOrNull()
+        if (head != null && head.url.equals(trimmedUrl, ignoreCase = true)) {
+            val updatedHead = head.copy(
+                title = cleanTitle.take(80),
+                visitedAtMs = timestampMs
+            )
+            return listOf(updatedHead) + existing.drop(1)
+        }
+
+        val entry = BrowserHistoryEntry(
+            id = idGenerator(),
+            title = cleanTitle.take(80),
+            url = trimmedUrl,
+            visitedAtMs = timestampMs
+        )
+        return (listOf(entry) + existing).take(MAX_HISTORY_ENTRIES)
+    }
+
+    fun extractHostLabel(url: String): String {
+        return try {
+            val host = java.net.URI(url).host?.lowercase()?.trimEnd('.')
+            host?.removePrefix("www.")?.removePrefix("m.")?.takeIf { it.isNotBlank() } ?: "Website"
+        } catch (_: Exception) {
+            "Website"
+        }
+    }
+
+    fun formatTimestamp(timestampMs: Long): String {
+        val formatter = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
+        return formatter.format(java.util.Date(timestampMs))
+    }
+}
+
 /**
  * Pure, R8-safe JSON codec for persisting user-added In-App Browser bookmarks in DataStore.
  */
@@ -689,6 +791,8 @@ data class PersistedPrefs(
     val browserBackgroundAudio: Boolean = true,
     val browserDesktopDefault: Boolean = false,
     val browserBookmarks: List<BrowserBookmark> = emptyList(),
+    val browserHistory: List<BrowserHistoryEntry> = emptyList(),
+    val browserCustomJs: String = "",
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
@@ -743,6 +847,8 @@ data class AuraPodUiState(
     val browserBackgroundAudio: Boolean = true,
     val browserDesktopDefault: Boolean = false,
     val browserBookmarks: List<BrowserBookmark> = emptyList(),
+    val browserHistory: List<BrowserHistoryEntry> = emptyList(),
+    val browserCustomJs: String = "",
     // Utilities & Care state
     val safeVolumeEnabled: Boolean = true,
     val safeVolumeLimit: Int = 85,
