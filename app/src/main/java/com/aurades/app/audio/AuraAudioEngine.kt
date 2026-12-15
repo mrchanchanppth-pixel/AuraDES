@@ -155,6 +155,9 @@ class AuraAudioEngine private constructor() {
     @Volatile
     private var lastLoggedMode: SoundMode? = null
 
+    @Volatile
+    private var dspProcessingEnabled: Boolean = false
+
     private val _stereoBalanceFlow = MutableStateFlow(0f)
     val stereoBalanceFlow: StateFlow<Float> = _stereoBalanceFlow.asStateFlow()
 
@@ -176,6 +179,40 @@ class AuraAudioEngine private constructor() {
         }
     }
 
+    fun isDspProcessingEnabled(): Boolean = dspProcessingEnabled
+
+    /**
+     * Strictly gates all DSP & 3D Spatial processing on whether Bluetooth is ON and
+     * Monster Aura fit D02 is actively connected. When false, immediately releases all attached
+     * audio effect sessions so phone speakers remain 100% unprocessed.
+     */
+    fun setDspProcessingEnabled(enabled: Boolean) {
+        synchronized(lifecycleLock) {
+            if (!enabled) {
+                val wasEnabled = dspProcessingEnabled
+                dspProcessingEnabled = false
+                val drained = sessionsRegistry.clearAndDrain()
+                for (holder in drained) {
+                    releaseHolderSafely(holder)
+                }
+                if (wasEnabled || drained.isNotEmpty()) {
+                    AuraDiagnosticsLog.info(
+                        "DSP",
+                        "DSP disabled (earbuds disconnected / BT off) — released ${drained.size} session(s)"
+                    )
+                }
+            } else {
+                val wasDisabled = !dspProcessingEnabled
+                dspProcessingEnabled = true
+                if (wasDisabled) {
+                    AuraDiagnosticsLog.ok("DSP", "DSP enabled for connected Monster Aura fit D02")
+                    ensureGlobalSessionIfAllowedLocked()
+                    applyStateToAllSessionsLocked()
+                }
+            }
+        }
+    }
+
     /**
      * Applies Stage 2 Stereo Balance across Global Session `0` (if supported) and all attached
      * media sessions simultaneously without disturbing active 10-band EQ, 3-band MBC, Output Limiter,
@@ -188,6 +225,7 @@ class AuraAudioEngine private constructor() {
         synchronized(lifecycleLock) {
             normalizedBalance = clean
             _stereoBalanceFlow.value = clean
+            if (!dspProcessingEnabled) return
             ensureGlobalSessionIfAllowedLocked()
             applyStateToAllSessionsLocked()
         }
@@ -216,6 +254,7 @@ class AuraAudioEngine private constructor() {
             val modeChanged = lastLoggedMode != soundMode
             lastLoggedMode = soundMode
             activeProfile = resolved
+            if (!dspProcessingEnabled) return
             ensureGlobalSessionIfAllowedLocked()
             applyStateToAllSessionsLocked()
             if (modeChanged) {
@@ -251,6 +290,7 @@ class AuraAudioEngine private constructor() {
     ): Boolean {
         if (audioSessionId < 0) return false
         synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return false
             ensureGlobalSessionIfAllowedLocked()
             if (audioSessionId == GLOBAL_OUTPUT_MIX_SESSION && shouldSkipGlobalSession0Locked()) {
                 return false
@@ -273,6 +313,7 @@ class AuraAudioEngine private constructor() {
     fun syncDumpDiscoveredSessions(discovered: List<DiscoveredAudioSession>) {
         synchronized(lifecycleLock) {
             dumpDiscoveryEnabled = true
+            if (!dspProcessingEnabled) return
             ensureGlobalSessionIfAllowedLocked()
 
             val discoveredIds = discovered.mapTo(HashSet()) { it.sessionId }
@@ -341,6 +382,7 @@ class AuraAudioEngine private constructor() {
      */
     fun onPlaybackStarted() {
         synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return
             verifyAndHealActiveSessionsLocked()
             applyStateToAllSessionsLocked()
         }
@@ -352,6 +394,7 @@ class AuraAudioEngine private constructor() {
      */
     fun verifyAndHealActiveSessions() {
         synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return
             verifyAndHealActiveSessionsLocked()
         }
     }
@@ -408,6 +451,7 @@ class AuraAudioEngine private constructor() {
      */
     fun reattachAllSessions() {
         synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return
             val previousMeta = LinkedHashMap<Int, Pair<String?, SessionSource>>()
             if (!shouldSkipGlobalSession0Locked()) {
                 previousMeta[GLOBAL_OUTPUT_MIX_SESSION] = null to SessionSource.GLOBAL_MIX
@@ -434,6 +478,7 @@ class AuraAudioEngine private constructor() {
     fun getOrCreateDynamicsProcessing(audioSessionId: Int = GLOBAL_OUTPUT_MIX_SESSION): DynamicsProcessing? {
         if (audioSessionId < 0) return null
         synchronized(lifecycleLock) {
+            if (!dspProcessingEnabled) return null
             return ensureSessionLocked(
                 audioSessionId = audioSessionId,
                 packageName = null,

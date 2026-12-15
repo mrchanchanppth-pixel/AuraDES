@@ -31,6 +31,7 @@ import com.aurades.app.audio.AuraDiagnosticsLog
 import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.audio.SessionSource
+import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.UtilityHelpers
@@ -61,6 +62,7 @@ class AuraAudioService : Service() {
     private var routeReattachJob: Job? = null
     private var dumpDiscoveryJob: Job? = null
     private var periodicWatchdogJob: Job? = null
+    private var bluetoothGateJob: Job? = null
     private var monitorsRegistered: Boolean = false
     private var activeSoundMode: SoundMode = SoundMode.AI_ADAPTIVE
 
@@ -159,12 +161,15 @@ class AuraAudioService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        val btMonitor = BluetoothDeviceMonitor.getInstance(applicationContext)
+        btMonitor.startMonitoring()
         AuraAudioEngine.getInstance().setDumpDiscoveryEnabled(
             DumpSessionDiscoverer.isDumpPermissionGranted(applicationContext)
         )
-        AuraDiagnosticsLog.info("SVC", "AuraAudioService started")
+        AuraDiagnosticsLog.info("SVC", "AuraAudioService created")
         ensureNotificationChannel()
         registerAudioMonitors()
+        observeBluetoothConnectionGate()
         hydrateEnginesFromPrefs()
         startPeriodicDumpWatchdog()
     }
@@ -172,23 +177,42 @@ class AuraAudioService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val btConnected = BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()
         when (intent?.action) {
             ACTION_START -> {
                 intent.getStringExtra(EXTRA_SOUND_MODE_ID)?.let { modeId ->
                     activeSoundMode = SoundMode.fromId(modeId)
                 }
+                if (!btConnected) {
+                    // Satisfy startForegroundService contract then immediately remove notification & stop
+                    promoteToForeground(buildNotification(activeSoundMode))
+                    disableDspAndStopSelf("Target earbuds not connected")
+                    return START_NOT_STICKY
+                }
+                AuraAudioEngine.getInstance().setDspProcessingEnabled(true)
                 promoteToForeground(buildNotification(activeSoundMode))
                 AuraAudioEngine.getInstance().ensureGlobalSessionActive()
+                scheduleDumpSessionDiscovery(null)
             }
 
             ACTION_UPDATE_MODE -> {
                 intent.getStringExtra(EXTRA_SOUND_MODE_ID)?.let { modeId ->
                     activeSoundMode = SoundMode.fromId(modeId)
                 }
-                updateNotification(activeSoundMode)
+                if (!btConnected) {
+                    disableDspAndStopSelf("Disconnected during mode update")
+                    return START_NOT_STICKY
+                }
+                if (isRunning && BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()) {
+                    updateNotification(activeSoundMode)
+                }
             }
 
             ACTION_REPOST_NOTIFICATION -> {
+                if (!btConnected) {
+                    disableDspAndStopSelf("Blocked notification restore while disconnected")
+                    return START_NOT_STICKY
+                }
                 val notification = buildNotification(activeSoundMode)
                 promoteToForeground(notification)
                 try {
@@ -199,27 +223,51 @@ class AuraAudioService : Service() {
             }
 
             ACTION_STOP -> {
-                stopForegroundAndSelf()
+                disableDspAndStopSelf("Stopped by user/app")
             }
 
             else -> {
+                if (!btConnected) {
+                    disableDspAndStopSelf("Target earbuds not connected")
+                    return START_NOT_STICKY
+                }
+                AuraAudioEngine.getInstance().setDspProcessingEnabled(true)
                 promoteToForeground(buildNotification(activeSoundMode))
                 AuraAudioEngine.getInstance().ensureGlobalSessionActive()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
+        bluetoothGateJob?.cancel()
         routeReattachJob?.cancel()
         dumpDiscoveryJob?.cancel()
         periodicWatchdogJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         unregisterAudioMonitors()
+        AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
         serviceScope.cancel()
         AuraDiagnosticsLog.info("SVC", "AuraAudioService stopped")
         super.onDestroy()
+    }
+
+    private fun observeBluetoothConnectionGate() {
+        bluetoothGateJob?.cancel()
+        bluetoothGateJob = serviceScope.launch {
+            BluetoothDeviceMonitor.getInstance(applicationContext).state.collect { bt ->
+                if (!bt.isBluetoothEnabled || !bt.isTargetAuraConnected) {
+                    disableDspAndStopSelf("Bluetooth OFF or Monster Aura fit D02 disconnected")
+                }
+            }
+        }
+    }
+
+    private fun disableDspAndStopSelf(reason: String) {
+        AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
+        AuraDiagnosticsLog.info("SVC", "Stopping DSP service: $reason")
+        stopForegroundAndSelf()
     }
 
     private fun hydrateEnginesFromPrefs() {
@@ -272,7 +320,9 @@ class AuraAudioService : Service() {
                     applyImmediately = false
                 )
 
-                updateNotification(activeSoundMode)
+                if (isRunning && BluetoothDeviceMonitor.getInstance(applicationContext).isTargetAuraConnectedNow()) {
+                    updateNotification(activeSoundMode)
+                }
             } catch (_: Exception) {
                 AuraAudioEngine.getInstance().ensureGlobalSessionActive()
             }
@@ -283,8 +333,15 @@ class AuraAudioService : Service() {
         routeReattachJob?.cancel()
         routeReattachJob = serviceScope.launch {
             delay(ROUTE_REATTACH_DEBOUNCE_MS)
+            val btMonitor = BluetoothDeviceMonitor.getInstance(applicationContext)
+            btMonitor.refresh()
+            if (!btMonitor.isTargetAuraConnectedNow()) {
+                disableDspAndStopSelf("Audio route left Monster Aura fit D02")
+                return@launch
+            }
             AuraDiagnosticsLog.info("ROUTE", "Bluetooth audio route changed -> re-attaching sessions")
             val engine = AuraAudioEngine.getInstance()
+            engine.setDspProcessingEnabled(true)
             engine.reattachAllSessions()
             engine.verifyAndHealActiveSessions()
             SafeVolumeController.getInstance(applicationContext).enforceWithAbsoluteVolumeRetry()
@@ -524,6 +581,12 @@ class AuraAudioService : Service() {
 
         fun start(context: Context, soundMode: SoundMode) {
             val appContext = context.applicationContext
+            if (!BluetoothDeviceMonitor.getInstance(appContext).isTargetAuraConnectedNow()) {
+                AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
+                stop(appContext)
+                return
+            }
+            AuraAudioEngine.getInstance().setDspProcessingEnabled(true)
             val intent = Intent(appContext, AuraAudioService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_SOUND_MODE_ID, soundMode.id)
@@ -531,7 +594,7 @@ class AuraAudioService : Service() {
             try {
                 ContextCompat.startForegroundService(appContext, intent)
             } catch (_: Exception) {
-                // Fall back gracefully to in-process global session if OS restricts background start
+                // Fall back gracefully to in-process DSP if OS restricts background FGS start
                 AuraAudioEngine.getInstance().ensureGlobalSessionActive()
             }
         }
@@ -539,6 +602,10 @@ class AuraAudioService : Service() {
         fun updateMode(context: Context, soundMode: SoundMode) {
             if (!isRunning) return
             val appContext = context.applicationContext
+            if (!BluetoothDeviceMonitor.getInstance(appContext).isTargetAuraConnectedNow()) {
+                stop(appContext)
+                return
+            }
             val intent = Intent(appContext, AuraAudioService::class.java).apply {
                 action = ACTION_UPDATE_MODE
                 putExtra(EXTRA_SOUND_MODE_ID, soundMode.id)
@@ -551,8 +618,12 @@ class AuraAudioService : Service() {
         }
 
         fun repostNotification(context: Context) {
-            if (!isRunning) return
             val appContext = context.applicationContext
+            if (!isRunning || !BluetoothDeviceMonitor.getInstance(appContext).isTargetAuraConnectedNow()) {
+                AuraAudioEngine.getInstance().setDspProcessingEnabled(false)
+                stop(appContext)
+                return
+            }
             val intent = Intent(appContext, AuraAudioService::class.java).apply {
                 action = ACTION_REPOST_NOTIFICATION
             }

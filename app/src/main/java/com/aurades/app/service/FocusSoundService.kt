@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -20,6 +22,8 @@ import com.aurades.app.MainActivity
 import com.aurades.app.R
 import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.ProceduralAmbientSynthesizer
+import com.aurades.app.audio.SessionSource
+import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.FocusSoundOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,17 +34,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Lightweight Foreground Service driving continuous procedural ambient AudioTrack synthesis
- * (White Noise, Rain, Ocean Waves, Soft Fireplace) with screen-off / background continuity.
- *
- * Uses AudioAttributes.USAGE_MEDIA without claiming permanent audio focus so ambient layers
- * blend comfortably alongside other media.
+ * Lightweight Foreground Service driving BOTH:
+ * 1. Continuous warm procedural ambient AudioTrack synthesis (`Soft Rain`, `Deep Brown Noise`,
+ *    `Ocean Waves`, `Night Breeze`), and
+ * 2. User-uploaded custom audio looping via [MediaPlayer] (`MP3`/`WAV`/`M4A`/`OGG`/`FLAC`)
+ *    synced with the Focus Sounds volume slider and cross-feature Conflict Guards.
  */
 class FocusSoundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val synthesizer = ProceduralAmbientSynthesizer()
-    private val trackLock = Any()
+    private val playbackLock = Any()
 
     private var audioLoopJob: Job? = null
     private var balanceSyncJob: Job? = null
@@ -49,12 +53,18 @@ class FocusSoundService : Service() {
     private var activeTrack: AudioTrack? = null
 
     @Volatile
+    private var activeMediaPlayer: MediaPlayer? = null
+
+    @Volatile
     private var attachedSessionId: Int = -1
 
     @Volatile
     private var useSoftwareBalanceFallback: Boolean = false
 
     private var currentSound: FocusSoundOption = FocusSoundOption.OFF
+    private var currentCustomId: String? = null
+    private var currentCustomName: String? = null
+    private var currentCustomUri: String? = null
     private var isPlaying: Boolean = false
     private var volumePercent: Int = 65
 
@@ -76,11 +86,24 @@ class FocusSoundService : Service() {
                 val sound = FocusSoundOption.fromId(intent.getStringExtra(EXTRA_SOUND_ID))
                 val volume = intent.getIntExtra(EXTRA_VOLUME, volumePercent).coerceIn(0, 100)
                 if (sound == FocusSoundOption.OFF) {
-                    promoteToForeground(buildNotification(FocusSoundOption.OFF, playing = false))
+                    promoteToForeground(buildNotification(titleLabel(), playing = false))
                     stopPlaybackAndSelf(stoppedExternally = false)
                     return START_NOT_STICKY
                 }
-                startOrSwitchSound(sound, volume)
+                startOrSwitchBuiltInSound(sound, volume)
+            }
+
+            ACTION_PLAY_CUSTOM -> {
+                val id = intent.getStringExtra(EXTRA_CUSTOM_ID).orEmpty()
+                val name = intent.getStringExtra(EXTRA_CUSTOM_NAME).orEmpty()
+                val uri = intent.getStringExtra(EXTRA_CUSTOM_URI).orEmpty()
+                val volume = intent.getIntExtra(EXTRA_VOLUME, volumePercent).coerceIn(0, 100)
+                if (id.isBlank() || uri.isBlank()) {
+                    promoteToForeground(buildNotification(titleLabel(), playing = false))
+                    stopPlaybackAndSelf(stoppedExternally = false)
+                    return START_NOT_STICKY
+                }
+                startCustomTrack(id, name.ifBlank { "Custom Audio" }, uri, volume)
             }
 
             ACTION_TOGGLE_PAUSE -> {
@@ -95,7 +118,8 @@ class FocusSoundService : Service() {
                 val volume = intent.getIntExtra(EXTRA_VOLUME, volumePercent).coerceIn(0, 100)
                 volumePercent = volume
                 synthesizer.setVolumePercent(volume)
-                if (currentSound != FocusSoundOption.OFF) {
+                applyMediaPlayerVolumeLocked()
+                if (hasSelectedAudio()) {
                     publishState(serviceRunning = true)
                 }
             }
@@ -106,7 +130,7 @@ class FocusSoundService : Service() {
             }
 
             else -> {
-                if (currentSound == FocusSoundOption.OFF) {
+                if (!hasSelectedAudio()) {
                     stopSelf()
                 }
             }
@@ -115,7 +139,7 @@ class FocusSoundService : Service() {
     }
 
     override fun onDestroy() {
-        stopAudioLoopAndReleaseTrack()
+        stopAudioLoopAndReleaseAll()
         balanceSyncJob?.cancel()
         serviceScope.cancel()
         if (FocusSoundStateHolder.isServiceRunning()) {
@@ -124,17 +148,25 @@ class FocusSoundService : Service() {
         super.onDestroy()
     }
 
+    private fun hasSelectedAudio(): Boolean =
+        currentSound != FocusSoundOption.OFF || !currentCustomId.isNullOrBlank()
+
     private fun observeStereoBalance() {
         balanceSyncJob = serviceScope.launch {
             AuraAudioEngine.getInstance().stereoBalanceFlow.collect { normalizedBalance ->
                 synthesizer.setSoftwareBalance(
                     if (useSoftwareBalanceFallback) normalizedBalance else 0f
                 )
+                applyMediaPlayerVolumeLocked(normalizedBalance)
             }
         }
     }
 
-    private fun startOrSwitchSound(sound: FocusSoundOption, volume: Int) {
+    private fun startOrSwitchBuiltInSound(sound: FocusSoundOption, volume: Int) {
+        releaseMediaPlayerAndSession()
+        currentCustomId = null
+        currentCustomName = null
+        currentCustomUri = null
         currentSound = sound
         volumePercent = volume
         isPlaying = true
@@ -142,15 +174,33 @@ class FocusSoundService : Service() {
         synthesizer.setVolumePercent(volume)
 
         publishState(serviceRunning = true)
-        promoteToForeground(buildNotification(sound, playing = true))
+        promoteToForeground(buildNotification(titleLabel(), playing = true))
 
         if (audioLoopJob?.isActive != true) {
-            startAudioLoop()
+            startBuiltInAudioLoop()
+        }
+    }
+
+    private fun startCustomTrack(id: String, name: String, uriString: String, volume: Int) {
+        stopAudioLoopAndReleaseAll()
+        currentSound = FocusSoundOption.OFF
+        currentCustomId = id
+        currentCustomName = name
+        currentCustomUri = uriString
+        volumePercent = volume
+        isPlaying = true
+
+        publishState(serviceRunning = true)
+        promoteToForeground(buildNotification(titleLabel(), playing = true))
+
+        val started = prepareAndStartMediaPlayer(uriString)
+        if (!started) {
+            stopPlaybackAndSelf(stoppedExternally = false)
         }
     }
 
     private fun togglePause() {
-        if (currentSound == FocusSoundOption.OFF) {
+        if (!hasSelectedAudio()) {
             stopPlaybackAndSelf(stoppedExternally = false)
             return
         }
@@ -158,27 +208,131 @@ class FocusSoundService : Service() {
             pausePlayback()
         } else {
             isPlaying = true
-            synthesizer.resetFadeIn()
-            synthesizer.setMode(currentSound)
-            synthesizer.setVolumePercent(volumePercent)
+            if (!currentCustomId.isNullOrBlank() && !currentCustomUri.isNullOrBlank()) {
+                val resumed = resumeOrStartMediaPlayer(currentCustomUri!!)
+                if (!resumed) {
+                    stopPlaybackAndSelf(stoppedExternally = false)
+                    return
+                }
+            } else {
+                synthesizer.resetFadeIn()
+                synthesizer.setMode(currentSound)
+                synthesizer.setVolumePercent(volumePercent)
+                startBuiltInAudioLoop()
+            }
             publishState(serviceRunning = true)
-            updateNotification(currentSound, playing = true)
-            startAudioLoop()
+            updateNotification(titleLabel(), playing = true)
         }
     }
 
     private fun pausePlayback() {
         if (!isPlaying) return
         isPlaying = false
-        stopAudioLoopAndReleaseTrack()
-        if (currentSound != FocusSoundOption.OFF) {
+
+        val mp = synchronized(playbackLock) { activeMediaPlayer }
+        if (mp != null) {
+            try {
+                if (mp.isPlaying) {
+                    mp.pause()
+                }
+            } catch (_: IllegalStateException) {
+                // Ignore if already paused/released
+            }
+        } else {
+            stopBuiltInLoopAndReleaseTrack()
+        }
+
+        if (hasSelectedAudio()) {
             publishState(serviceRunning = true)
-            updateNotification(currentSound, playing = false)
+            updateNotification(titleLabel(), playing = false)
         }
     }
 
-    private fun startAudioLoop() {
-        stopAudioLoopAndReleaseTrack()
+    private fun resumeOrStartMediaPlayer(uriString: String): Boolean {
+        val existing = synchronized(playbackLock) { activeMediaPlayer }
+        if (existing != null) {
+            return try {
+                applyMediaPlayerVolumeLocked()
+                existing.start()
+                true
+            } catch (_: Exception) {
+                prepareAndStartMediaPlayer(uriString)
+            }
+        }
+        return prepareAndStartMediaPlayer(uriString)
+    }
+
+    private fun prepareAndStartMediaPlayer(uriString: String): Boolean {
+        releaseMediaPlayerAndSession()
+        return try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(applicationContext, Uri.parse(uriString))
+                isLooping = true
+                setOnErrorListener { _, _, _ ->
+                    stopPlaybackAndSelf(stoppedExternally = false)
+                    true
+                }
+                prepare()
+            }
+
+            val sessionId = try {
+                mp.audioSessionId
+            } catch (_: Exception) {
+                -1
+            }
+            val engine = AuraAudioEngine.getInstance()
+            val halAttached = if (sessionId > 0) {
+                engine.attachAudioSession(
+                    audioSessionId = sessionId,
+                    packageName = applicationContext.packageName,
+                    source = SessionSource.APP_INTERNAL
+                )
+            } else {
+                false
+            }
+            useSoftwareBalanceFallback = !halAttached
+
+            synchronized(playbackLock) {
+                if (!isPlaying || currentCustomUri != uriString) {
+                    if (halAttached) engine.detachAudioSession(sessionId)
+                    releaseMediaPlayerSafely(mp)
+                    return false
+                }
+                activeMediaPlayer = mp
+                attachedSessionId = if (halAttached) sessionId else -1
+            }
+            applyMediaPlayerVolumeLocked()
+            mp.start()
+            true
+        } catch (_: Exception) {
+            releaseMediaPlayerAndSession()
+            false
+        }
+    }
+
+    private fun applyMediaPlayerVolumeLocked(
+        balanceOverride: Float = AuraAudioEngine.getInstance().getNormalizedBalance()
+    ) {
+        val mp = synchronized(playbackLock) { activeMediaPlayer } ?: return
+        val baseGain = ProceduralAmbientSynthesizer.perceptualVolumeGain(volumePercent)
+        val bal = if (useSoftwareBalanceFallback) balanceOverride.coerceIn(-1f, 1f) else 0f
+        val left = (baseGain * if (bal > 0f) (1f - bal) else 1f).coerceIn(0f, 1f)
+        val right = (baseGain * if (bal < 0f) (1f + bal) else 1f).coerceIn(0f, 1f)
+        try {
+            mp.setVolume(left, right)
+        } catch (_: IllegalStateException) {
+            // Ignore if player released concurrently
+        }
+    }
+
+    private fun startBuiltInAudioLoop() {
+        stopBuiltInLoopAndReleaseTrack()
         synthesizer.resetFadeIn()
 
         audioLoopJob = serviceScope.launch(Dispatchers.IO) {
@@ -190,13 +344,17 @@ class FocusSoundService : Service() {
             }
 
             val engine = AuraAudioEngine.getInstance()
-            val halAttached = engine.attachAudioSession(sessionId)
+            val halAttached = engine.attachAudioSession(
+                audioSessionId = sessionId,
+                packageName = applicationContext.packageName,
+                source = SessionSource.APP_INTERNAL
+            )
             useSoftwareBalanceFallback = !halAttached
             synthesizer.setSoftwareBalance(
                 if (useSoftwareBalanceFallback) engine.getNormalizedBalance() else 0f
             )
 
-            synchronized(trackLock) {
+            synchronized(playbackLock) {
                 if (!isPlaying || currentSound == FocusSoundOption.OFF) {
                     if (halAttached) engine.detachAudioSession(sessionId)
                     releaseTrackSafely(track)
@@ -214,6 +372,15 @@ class FocusSoundService : Service() {
                     val wrote = track.write(pcmBuffer, 0, sampleCount, AudioTrack.WRITE_BLOCKING)
                     if (wrote < 0) break
                 }
+                // Click-free smooth fade-out when stopping/pausing naturally
+                if (isActive && currentSound != FocusSoundOption.OFF) {
+                    val fadeSamples = synthesizer.fadeOutIntoBuffer(pcmBuffer, CHUNK_FRAMES)
+                    try {
+                        track.write(pcmBuffer, 0, fadeSamples, AudioTrack.WRITE_NON_BLOCKING)
+                    } catch (_: Exception) {
+                        // Ignore during teardown
+                    }
+                }
             } catch (_: Exception) {
                 // Exit cleanly if track is released concurrently during stop/pause
             } finally {
@@ -222,17 +389,25 @@ class FocusSoundService : Service() {
         }
     }
 
-    private fun stopAudioLoopAndReleaseTrack() {
+    private fun stopBuiltInLoopAndReleaseTrack() {
         audioLoopJob?.cancel()
         audioLoopJob = null
         releaseActiveTrackAndSession()
     }
 
+    private fun stopAudioLoopAndReleaseAll() {
+        stopBuiltInLoopAndReleaseTrack()
+        releaseMediaPlayerAndSession()
+    }
+
     private fun stopPlaybackAndSelf(stoppedExternally: Boolean) {
         isPlaying = false
         currentSound = FocusSoundOption.OFF
+        currentCustomId = null
+        currentCustomName = null
+        currentCustomUri = null
         synthesizer.setMode(FocusSoundOption.OFF)
-        stopAudioLoopAndReleaseTrack()
+        stopAudioLoopAndReleaseAll()
         FocusSoundStateHolder.reset(stoppedExternally = stoppedExternally)
         stopForegroundAndSelf()
     }
@@ -270,11 +445,13 @@ class FocusSoundService : Service() {
     }
 
     private fun releaseActiveTrackAndSession() {
-        val (trackToRelease, sessionToDetach) = synchronized(trackLock) {
+        val (trackToRelease, sessionToDetach) = synchronized(playbackLock) {
             val currentTrack = activeTrack
-            val currentSession = attachedSessionId
+            val currentSession = if (activeMediaPlayer == null) attachedSessionId else -1
             activeTrack = null
-            attachedSessionId = -1
+            if (activeMediaPlayer == null) {
+                attachedSessionId = -1
+            }
             currentTrack to currentSession
         }
         if (sessionToDetach > 0) {
@@ -282,6 +459,44 @@ class FocusSoundService : Service() {
         }
         if (trackToRelease != null) {
             releaseTrackSafely(trackToRelease)
+        }
+    }
+
+    private fun releaseMediaPlayerAndSession() {
+        val (mpToRelease, sessionToDetach) = synchronized(playbackLock) {
+            val currentMp = activeMediaPlayer
+            val currentSession = if (activeTrack == null) attachedSessionId else -1
+            activeMediaPlayer = null
+            if (activeTrack == null) {
+                attachedSessionId = -1
+            }
+            currentMp to currentSession
+        }
+        if (sessionToDetach > 0) {
+            AuraAudioEngine.getInstance().detachAudioSession(sessionToDetach)
+        }
+        if (mpToRelease != null) {
+            releaseMediaPlayerSafely(mpToRelease)
+        }
+    }
+
+    private fun releaseMediaPlayerSafely(mp: MediaPlayer) {
+        try {
+            if (mp.isPlaying) {
+                mp.stop()
+            }
+        } catch (_: IllegalStateException) {
+            // Ignore
+        }
+        try {
+            mp.reset()
+        } catch (_: Exception) {
+            // Ignore
+        }
+        try {
+            mp.release()
+        } catch (_: Exception) {
+            // Ignore
         }
     }
 
@@ -316,8 +531,21 @@ class FocusSoundService : Service() {
             isPlaying = isPlaying,
             volumePercent = volumePercent,
             isServiceRunning = serviceRunning,
-            stoppedExternally = false
+            stoppedExternally = false,
+            customTrackId = currentCustomId,
+            customTrackName = currentCustomName
         )
+    }
+
+    private fun titleLabel(): String {
+        currentCustomName?.takeIf { it.isNotBlank() }?.let { return it }
+        return when (currentSound) {
+            FocusSoundOption.SOFT_RAIN -> "Soft Rain"
+            FocusSoundOption.DEEP_BROWN_NOISE -> "Deep Brown Noise"
+            FocusSoundOption.OCEAN_WAVES -> "Ocean Waves"
+            FocusSoundOption.NIGHT_BREEZE -> "Night Breeze"
+            FocusSoundOption.OFF -> "Focus Sounds"
+        }
     }
 
     private fun ensureNotificationChannel() {
@@ -326,7 +554,7 @@ class FocusSoundService : Service() {
             "Background Focus Sounds",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps AuraPod Pro procedural ambient focus sounds playing quietly in the background."
+            description = "Keeps AuraPod Pro ambient focus sounds playing quietly in the background."
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -347,15 +575,15 @@ class FocusSoundService : Service() {
         }
     }
 
-    private fun updateNotification(sound: FocusSoundOption, playing: Boolean) {
+    private fun updateNotification(soundTitle: String, playing: Boolean) {
         try {
-            notificationManager.notify(NOTIFICATION_ID, buildNotification(sound, playing))
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(soundTitle, playing))
         } catch (_: SecurityException) {
             // Android 13+ notification permission denied; playback still continues cleanly
         }
     }
 
-    private fun buildNotification(sound: FocusSoundOption, playing: Boolean): Notification {
+    private fun buildNotification(soundTitle: String, playing: Boolean): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -387,13 +615,6 @@ class FocusSoundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val soundTitle = when (sound) {
-            FocusSoundOption.RAIN -> "Rain"
-            FocusSoundOption.OCEAN_WAVES -> "Ocean Waves"
-            FocusSoundOption.SOFT_FIREPLACE -> "Soft Fireplace"
-            FocusSoundOption.WHITE_NOISE -> "White Noise"
-            FocusSoundOption.OFF -> "Focus Sounds"
-        }
         val statusText = if (playing) "Playing ambient sound" else "Paused"
         val toggleLabel = if (playing) "Pause" else "Resume"
 
@@ -430,12 +651,16 @@ class FocusSoundService : Service() {
         private const val CHUNK_FRAMES = 2_048
 
         const val ACTION_PLAY = "com.aurades.app.action.FOCUS_SOUND_PLAY"
+        const val ACTION_PLAY_CUSTOM = "com.aurades.app.action.FOCUS_SOUND_PLAY_CUSTOM"
         const val ACTION_TOGGLE_PAUSE = "com.aurades.app.action.FOCUS_SOUND_TOGGLE_PAUSE"
         const val ACTION_PAUSE = "com.aurades.app.action.FOCUS_SOUND_PAUSE"
         const val ACTION_SET_VOLUME = "com.aurades.app.action.FOCUS_SOUND_SET_VOLUME"
         const val ACTION_STOP = "com.aurades.app.action.FOCUS_SOUND_STOP"
 
         const val EXTRA_SOUND_ID = "extra_focus_sound_id"
+        const val EXTRA_CUSTOM_ID = "extra_focus_custom_id"
+        const val EXTRA_CUSTOM_NAME = "extra_focus_custom_name"
+        const val EXTRA_CUSTOM_URI = "extra_focus_custom_uri"
         const val EXTRA_VOLUME = "extra_focus_sound_volume"
         const val EXTRA_FROM_NOTIFICATION = "extra_focus_sound_from_notification"
 
@@ -451,7 +676,9 @@ class FocusSoundService : Service() {
                 isPlaying = true,
                 volumePercent = volumePercent,
                 isServiceRunning = true,
-                stoppedExternally = false
+                stoppedExternally = false,
+                customTrackId = null,
+                customTrackName = null
             )
 
             val intent = Intent(appContext, FocusSoundService::class.java).apply {
@@ -466,11 +693,43 @@ class FocusSoundService : Service() {
             }
         }
 
-        fun togglePause(context: Context, fallbackSound: FocusSoundOption, volumePercent: Int) {
+        fun playCustom(context: Context, track: CustomFocusTrack, volumePercent: Int) {
+            val appContext = context.applicationContext
+            FocusSoundStateHolder.update(
+                sound = FocusSoundOption.OFF,
+                isPlaying = true,
+                volumePercent = volumePercent,
+                isServiceRunning = true,
+                stoppedExternally = false,
+                customTrackId = track.id,
+                customTrackName = track.displayName
+            )
+
+            val intent = Intent(appContext, FocusSoundService::class.java).apply {
+                action = ACTION_PLAY_CUSTOM
+                putExtra(EXTRA_CUSTOM_ID, track.id)
+                putExtra(EXTRA_CUSTOM_NAME, track.displayName)
+                putExtra(EXTRA_CUSTOM_URI, track.uriString)
+                putExtra(EXTRA_VOLUME, volumePercent.coerceIn(0, 100))
+            }
+            try {
+                ContextCompat.startForegroundService(appContext, intent)
+            } catch (_: Exception) {
+                FocusSoundStateHolder.reset(stoppedExternally = false)
+            }
+        }
+
+        fun togglePause(
+            context: Context,
+            fallbackSound: FocusSoundOption,
+            fallbackCustomTrack: CustomFocusTrack?,
+            volumePercent: Int
+        ) {
             val appContext = context.applicationContext
             if (!FocusSoundStateHolder.isServiceRunning()) {
-                if (fallbackSound != FocusSoundOption.OFF) {
-                    play(appContext, fallbackSound, volumePercent)
+                when {
+                    fallbackCustomTrack != null -> playCustom(appContext, fallbackCustomTrack, volumePercent)
+                    fallbackSound != FocusSoundOption.OFF -> play(appContext, fallbackSound, volumePercent)
                 }
                 return
             }
@@ -480,8 +739,9 @@ class FocusSoundService : Service() {
             try {
                 appContext.startService(intent)
             } catch (_: Exception) {
-                if (fallbackSound != FocusSoundOption.OFF) {
-                    play(appContext, fallbackSound, volumePercent)
+                when {
+                    fallbackCustomTrack != null -> playCustom(appContext, fallbackCustomTrack, volumePercent)
+                    fallbackSound != FocusSoundOption.OFF -> play(appContext, fallbackSound, volumePercent)
                 }
             }
         }

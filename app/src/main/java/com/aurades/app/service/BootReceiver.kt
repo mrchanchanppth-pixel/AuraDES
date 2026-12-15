@@ -6,6 +6,7 @@ import android.content.Intent
 import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.DumpSessionDiscoverer
 import com.aurades.app.audio.SafeVolumeController
+import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
 import com.aurades.app.data.UtilityHelpers
@@ -68,10 +69,17 @@ class BootReceiver : BroadcastReceiver() {
                     applyImmediately = false
                 )
 
-                try {
-                    AuraAudioService.start(appContext, prefs.soundMode)
-                } catch (_: Exception) {
-                    // Gracefully handle Android 12-15 ForegroundServiceStartNotAllowedException
+                val btMonitor = BluetoothDeviceMonitor.getInstance(appContext)
+                btMonitor.startMonitoring()
+                if (btMonitor.isTargetAuraConnectedNow()) {
+                    engine.setDspProcessingEnabled(true)
+                    try {
+                        AuraAudioService.start(appContext, prefs.soundMode)
+                    } catch (_: Exception) {
+                        // Gracefully handle Android 12-15 ForegroundServiceStartNotAllowedException
+                    }
+                } else {
+                    engine.setDspProcessingEnabled(false)
                 }
             } catch (_: Exception) {
                 // Never crash on boot

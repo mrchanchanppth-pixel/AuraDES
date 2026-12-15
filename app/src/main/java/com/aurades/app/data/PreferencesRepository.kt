@@ -52,6 +52,8 @@ class PreferencesRepository(private val context: Context) {
         val SAFE_VOLUME_LIMIT = intPreferencesKey("safe_volume_limit")
         val FOCUS_SOUND = stringPreferencesKey("focus_sound")
         val FOCUS_SOUND_VOLUME = intPreferencesKey("focus_sound_volume")
+        val CUSTOM_FOCUS_TRACKS_JSON = stringPreferencesKey("custom_focus_tracks_json")
+        val ACTIVE_CUSTOM_FOCUS_TRACK_ID = stringPreferencesKey("active_custom_focus_track_id")
         val AUDIO_BALANCE = intPreferencesKey("audio_balance")
         val AUDIO_BALANCE_NORMALIZED = floatPreferencesKey("audio_balance_normalized")
         val BATTERY_OPT_PROMPTED = booleanPreferencesKey("battery_opt_prompted")
@@ -99,6 +101,11 @@ class PreferencesRepository(private val context: Context) {
                 ?: if (mode == SoundMode.SPATIAL_3D) persistedVocal else VocalPreset.ENHANCED.targetPercent
                 ).coerceIn(0, 100)
 
+            val customTracks = CustomFocusTrackCodec.decode(prefs[Keys.CUSTOM_FOCUS_TRACKS_JSON])
+            val storedCustomId = prefs[Keys.ACTIVE_CUSTOM_FOCUS_TRACK_ID]?.takeIf { id ->
+                id.isNotBlank() && customTracks.any { it.id == id }
+            }
+
             PersistedPrefs(
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
                 permNearbyDevices = prefs[Keys.PERM_NEARBY] ?: true,
@@ -129,6 +136,8 @@ class PreferencesRepository(private val context: Context) {
                 safeVolumeLimit = UtilityHelpers.clampSafeVolume(prefs[Keys.SAFE_VOLUME_LIMIT] ?: 85),
                 focusSound = FocusSoundOption.fromId(prefs[Keys.FOCUS_SOUND]),
                 focusSoundVolume = (prefs[Keys.FOCUS_SOUND_VOLUME] ?: 65).coerceIn(0, 100),
+                customFocusTracks = customTracks,
+                activeCustomFocusTrackId = storedCustomId,
                 audioBalance = UtilityHelpers.snapAudioBalance(
                     prefs[Keys.AUDIO_BALANCE]
                         ?: prefs[Keys.AUDIO_BALANCE_NORMALIZED]?.let { (it * 50f).roundToInt() }
@@ -212,10 +221,25 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveFocusSound(sound: FocusSoundOption, volume: Int) {
+    suspend fun saveFocusSound(
+        sound: FocusSoundOption,
+        volume: Int,
+        activeCustomTrackId: String? = null
+    ) {
         context.auraPodDataStore.edit { prefs ->
             prefs[Keys.FOCUS_SOUND] = sound.id
             prefs[Keys.FOCUS_SOUND_VOLUME] = volume.coerceIn(0, 100)
+            if (activeCustomTrackId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_CUSTOM_FOCUS_TRACK_ID)
+            } else {
+                prefs[Keys.ACTIVE_CUSTOM_FOCUS_TRACK_ID] = activeCustomTrackId
+            }
+        }
+    }
+
+    suspend fun saveCustomFocusTracks(tracks: List<CustomFocusTrack>) {
+        context.auraPodDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_FOCUS_TRACKS_JSON] = CustomFocusTrackCodec.encode(tracks)
         }
     }
 

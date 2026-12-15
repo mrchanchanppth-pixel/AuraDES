@@ -166,14 +166,83 @@ enum class SleepTimerPreset(val id: String, val minutes: Int) {
 
 enum class FocusSoundOption(val id: String) {
     OFF("off"),
-    RAIN("rain"),
+    SOFT_RAIN("soft_rain"),
+    DEEP_BROWN_NOISE("deep_brown_noise"),
     OCEAN_WAVES("ocean_waves"),
-    SOFT_FIREPLACE("soft_fireplace"),
-    WHITE_NOISE("white_noise");
+    NIGHT_BREEZE("night_breeze");
 
     companion object {
-        fun fromId(id: String?): FocusSoundOption =
-            entries.firstOrNull { it.id == id } ?: OFF
+        fun fromId(id: String?): FocusSoundOption = when (id) {
+            "soft_rain", "rain" -> SOFT_RAIN
+            "deep_brown_noise", "white_noise" -> DEEP_BROWN_NOISE
+            "ocean_waves" -> OCEAN_WAVES
+            "night_breeze", "soft_fireplace" -> NIGHT_BREEZE
+            "off", null -> OFF
+            else -> entries.firstOrNull { it.id == id } ?: OFF
+        }
+    }
+}
+
+data class CustomFocusTrack(
+    val id: String,
+    val displayName: String,
+    val uriString: String
+)
+
+/**
+ * Pure, R8-safe JSON codec for persisting user-uploaded custom focus audio tracks in DataStore.
+ */
+object CustomFocusTrackCodec {
+    fun encode(tracks: List<CustomFocusTrack>): String {
+        val arr = org.json.JSONArray()
+        for (track in tracks) {
+            val obj = org.json.JSONObject()
+            obj.put("id", track.id)
+            obj.put("displayName", track.displayName)
+            obj.put("uriString", track.uriString)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun decode(rawJson: String?): List<CustomFocusTrack> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("displayName").trim()
+                    val uri = obj.optString("uriString").trim()
+                    if (id.isNotEmpty() && name.isNotEmpty() && uri.isNotEmpty()) {
+                        add(CustomFocusTrack(id = id, displayName = name, uriString = uri))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}
+
+/**
+ * Pure, unit-testable gating rules for the 4-Step Apple iOS Setup Wizard.
+ */
+object OnboardingWizardLogic {
+    const val TOTAL_STEPS = 4
+
+    fun canAdvanceStep(
+        stepIndex: Int,
+        bluetoothGranted: Boolean,
+        notificationsGranted: Boolean,
+        batteryConfigured: Boolean
+    ): Boolean = when (stepIndex) {
+        0 -> bluetoothGranted
+        1 -> notificationsGranted
+        2 -> batteryConfigured
+        3 -> true // Step 4 (DUMP) is optional/recommended; Start Using AuraPod is always enabled
+        else -> false
     }
 }
 
@@ -334,6 +403,8 @@ data class PersistedPrefs(
     val safeVolumeLimit: Int = 85,
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
     val focusSoundVolume: Int = 65,
+    val customFocusTracks: List<CustomFocusTrack> = emptyList(),
+    val activeCustomFocusTrackId: String? = null,
     val audioBalance: Int = 0,
     val batteryOptimizationPrompted: Boolean = false
 ) {
@@ -385,6 +456,8 @@ data class AuraPodUiState(
     val focusSound: FocusSoundOption = FocusSoundOption.OFF,
     val focusSoundPlaying: Boolean = false,
     val focusSoundVolume: Int = 65,
+    val customFocusTracks: List<CustomFocusTrack> = emptyList(),
+    val activeCustomFocusTrackId: String? = null,
     val audioBalance: Int = 0,
     val isSpeakerCleaning: Boolean = false,
     val speakerCleanSecondsLeft: Int = 0,
@@ -408,6 +481,12 @@ data class AuraPodUiState(
 
     val isSleepTimerActive: Boolean
         get() = sleepTimerPreset != SleepTimerPreset.OFF && sleepTimerRemainingSeconds > 0
+
+    val activeCustomFocusTrack: CustomFocusTrack?
+        get() = customFocusTracks.firstOrNull { it.id == activeCustomFocusTrackId }
+
+    val hasActiveFocusAudio: Boolean
+        get() = activeCustomFocusTrack != null || focusSound != FocusSoundOption.OFF
 }
 
 /**

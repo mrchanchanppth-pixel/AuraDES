@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class FocusSoundServiceState(
     val sound: FocusSoundOption = FocusSoundOption.OFF,
+    val customTrackId: String? = null,
+    val customTrackName: String? = null,
     val isPlaying: Boolean = false,
     val volumePercent: Int = 65,
     val isServiceRunning: Boolean = false,
@@ -28,11 +30,16 @@ object FocusSoundStateHolder {
         isPlaying: Boolean,
         volumePercent: Int,
         isServiceRunning: Boolean,
-        stoppedExternally: Boolean = false
+        stoppedExternally: Boolean = false,
+        customTrackId: String? = null,
+        customTrackName: String? = null
     ) {
-        val effectivePlaying = sound != FocusSoundOption.OFF && isPlaying
+        val hasAudio = sound != FocusSoundOption.OFF || !customTrackId.isNullOrBlank()
+        val effectivePlaying = hasAudio && isPlaying
         _state.value = FocusSoundServiceState(
             sound = sound,
+            customTrackId = customTrackId,
+            customTrackName = customTrackName,
             isPlaying = effectivePlaying,
             volumePercent = volumePercent.coerceIn(0, 100),
             isServiceRunning = isServiceRunning,
@@ -43,6 +50,8 @@ object FocusSoundStateHolder {
     fun reset(stoppedExternally: Boolean = false) {
         _state.value = FocusSoundServiceState(
             sound = FocusSoundOption.OFF,
+            customTrackId = null,
+            customTrackName = null,
             isPlaying = false,
             volumePercent = _state.value.volumePercent,
             isServiceRunning = false,

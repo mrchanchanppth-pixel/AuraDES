@@ -26,7 +26,7 @@ data class AppStrings(
     val offValue: String,
     val resetLabel: String,
 
-    // Screen 1: Onboarding
+    // Screen 1: 4-Step Guided Setup Wizard
     val welcomeTitle: String,
     val welcomeSubtitle: String,
     val permNearbyTitle: String,
@@ -37,6 +37,29 @@ data class AppStrings(
     val permAnalyzerSubtitle: String,
     val allowAndContinue: String,
     val permissionsSectionHint: String,
+    val wizardStepTemplate: String,
+    val wizardNextButton: String,
+    val wizardStartButton: String,
+    val wizardGrantedBadge: String,
+    val wizardActiveBadge: String,
+    val wizardNotGrantedBadge: String,
+    val wizardRequiredBadge: String,
+    val wizardOptionalBadge: String,
+    val wizardStep1Title: String,
+    val wizardStep1Subtitle: String,
+    val wizardStep1Action: String,
+    val wizardStep2Title: String,
+    val wizardStep2Subtitle: String,
+    val wizardStep2Action: String,
+    val wizardStep3Title: String,
+    val wizardStep3Subtitle: String,
+    val wizardStep3Action: String,
+    val wizardStep3ConfiguredBadge: String,
+    val wizardStep4Title: String,
+    val wizardStep4Subtitle: String,
+    val wizardStep4GuideToggle: String,
+    val wizardStep4Recheck: String,
+    val wizardOpenSettingsFallback: String,
 
     // Screen 2: Home / Scanning
     val noHeadphonesConnected: String,
@@ -104,14 +127,17 @@ data class AppStrings(
     val focusSoundsShortTitle: String,
     val focusSoundsAmbientHeader: String,
     val focusSoundOffDesc: String,
-    val focusSoundRain: String,
-    val focusSoundRainDesc: String,
+    val focusSoundSoftRain: String,
+    val focusSoundSoftRainDesc: String,
+    val focusSoundDeepBrown: String,
+    val focusSoundDeepBrownDesc: String,
     val focusSoundOcean: String,
     val focusSoundOceanDesc: String,
-    val focusSoundFireplace: String,
-    val focusSoundFireplaceDesc: String,
-    val focusSoundWhiteNoise: String,
-    val focusSoundWhiteNoiseDesc: String,
+    val focusSoundNightBreeze: String,
+    val focusSoundNightBreezeDesc: String,
+    val focusSoundUploadedHeader: String,
+    val focusSoundUploadButton: String,
+    val focusSoundUploadHint: String,
     val focusSoundPreviewHeader: String,
     val focusSoundPlayingStatus: String,
     val focusSoundPausedStatus: String,
@@ -317,18 +343,18 @@ data class AppStrings(
 
     fun focusSoundLabel(option: FocusSoundOption): String = when (option) {
         FocusSoundOption.OFF -> offValue
-        FocusSoundOption.RAIN -> focusSoundRain
+        FocusSoundOption.SOFT_RAIN -> focusSoundSoftRain
+        FocusSoundOption.DEEP_BROWN_NOISE -> focusSoundDeepBrown
         FocusSoundOption.OCEAN_WAVES -> focusSoundOcean
-        FocusSoundOption.SOFT_FIREPLACE -> focusSoundFireplace
-        FocusSoundOption.WHITE_NOISE -> focusSoundWhiteNoise
+        FocusSoundOption.NIGHT_BREEZE -> focusSoundNightBreeze
     }
 
     fun focusSoundDesc(option: FocusSoundOption): String = when (option) {
         FocusSoundOption.OFF -> focusSoundOffDesc
-        FocusSoundOption.RAIN -> focusSoundRainDesc
+        FocusSoundOption.SOFT_RAIN -> focusSoundSoftRainDesc
+        FocusSoundOption.DEEP_BROWN_NOISE -> focusSoundDeepBrownDesc
         FocusSoundOption.OCEAN_WAVES -> focusSoundOceanDesc
-        FocusSoundOption.SOFT_FIREPLACE -> focusSoundFireplaceDesc
-        FocusSoundOption.WHITE_NOISE -> focusSoundWhiteNoiseDesc
+        FocusSoundOption.NIGHT_BREEZE -> focusSoundNightBreezeDesc
     }
 
     fun balanceRowValue(balance: Int, isCleaning: Boolean): String {
@@ -373,6 +399,29 @@ val EnglishStrings = AppStrings(
     permAnalyzerSubtitle = "Real-time AI music genre adaptation",
     allowAndContinue = "Allow & Continue",
     permissionsSectionHint = "PERMISSIONS & AUDIO ENGINE",
+    wizardStepTemplate = "Step %d of 4",
+    wizardNextButton = "Next",
+    wizardStartButton = "Start Using AuraPod",
+    wizardGrantedBadge = "Granted ✓",
+    wizardActiveBadge = "Active ✓",
+    wizardNotGrantedBadge = "Not Granted",
+    wizardRequiredBadge = "Required",
+    wizardOptionalBadge = "Optional • Recommended",
+    wizardStep1Title = "Bluetooth & Nearby Devices",
+    wizardStep1Subtitle = "Detect Monster Aura fit D02 automatically, read real battery percentage, and gate DSP strictly to your earbuds.",
+    wizardStep1Action = "Grant Bluetooth Access",
+    wizardStep2Title = "Live Connection Notification",
+    wizardStep2Subtitle = "Displays a quiet active-mode indicator only while Monster Aura fit D02 is connected, keeping background audio stable.",
+    wizardStep2Action = "Allow Notifications",
+    wizardStep3Title = "Background Stability",
+    wizardStep3Subtitle = "Set AuraPod Pro to Unrestricted battery so Android 15 and Funtouch OS never stop your AirPods Pro 3 audio engine in the background.",
+    wizardStep3Action = "Configure Unrestricted Battery",
+    wizardStep3ConfiguredBadge = "Unrestricted ✓",
+    wizardStep4Title = "Advanced Audio Engine",
+    wizardStep4Subtitle = "Granting DUMP via USB Debugging unlocks per-app DSP for YouTube, TikTok, Telegram, and Browsers on Android 15.",
+    wizardStep4GuideToggle = "How to enable via ADB (3 steps)",
+    wizardStep4Recheck = "Re-check Status",
+    wizardOpenSettingsFallback = "Open App Settings",
 
     noHeadphonesConnected = "No Headphones Connected",
     openCaseSubtitle = "Open your charging case or connect via Bluetooth",
@@ -437,14 +486,17 @@ val EnglishStrings = AppStrings(
     focusSoundsShortTitle = "Focus Sounds",
     focusSoundsAmbientHeader = "OFFLINE AMBIENT SOUNDS",
     focusSoundOffDesc = "No ambient background layer active",
-    focusSoundRain = "Rain",
-    focusSoundRainDesc = "Gentle steady rainfall for calm concentration",
+    focusSoundSoftRain = "Soft Rain",
+    focusSoundSoftRainDesc = "Warm, low-pass rainfall with zero static hiss",
+    focusSoundDeepBrown = "Deep Brown Noise",
+    focusSoundDeepBrownDesc = "Velvety low-frequency rumble for deep focus & sleep",
     focusSoundOcean = "Ocean Waves",
-    focusSoundOceanDesc = "Rhythmic coastal surf for deep relaxation",
-    focusSoundFireplace = "Soft Fireplace",
-    focusSoundFireplaceDesc = "Warm crackling hearth ambience for study",
-    focusSoundWhiteNoise = "White Noise",
-    focusSoundWhiteNoiseDesc = "Balanced broadband sound masking distractions",
+    focusSoundOceanDesc = "Silky rhythmic coastal surf for calm relaxation",
+    focusSoundNightBreeze = "Night Breeze",
+    focusSoundNightBreezeDesc = "Gentle stereo wind drifting softly through night pines",
+    focusSoundUploadedHeader = "MY UPLOADED SOUNDS",
+    focusSoundUploadButton = "+ Upload Custom Audio",
+    focusSoundUploadHint = "Import MP3, WAV, M4A, OGG, or FLAC tracks for seamless looping",
     focusSoundPreviewHeader = "AMBIENT PREVIEW",
     focusSoundPlayingStatus = "Preview Playing • Offline",
     focusSoundPausedStatus = "Preview Paused",
@@ -546,7 +598,7 @@ val EnglishStrings = AppStrings(
     audioDiagnosticsCopyLogsButton = "Copy Logs",
     audioDiagnosticsCopyAdbButton = "Copy ADB Command",
     audioDiagnosticsCopiedLabel = "Copied",
-    resetOnboardingLabel = "Reset Onboarding",
+    resetOnboardingLabel = "Run Setup Wizard",
     settingsFooterTemplate = "AuraPod Pro • Designed for Aura fit D02 • v%s",
 
     updateRequiredTitle = "Software Update",
@@ -584,6 +636,29 @@ val KhmerStrings = AppStrings(
     permAnalyzerSubtitle = "AI សម្របប្រភេទភ្លេងដោយស្វ័យប្រវត្តិ",
     allowAndContinue = "អនុញ្ញាត និងបន្ត",
     permissionsSectionHint = "ការអនុញ្ញាត និងប្រព័ន្ធសំឡេង",
+    wizardStepTemplate = "ជំហានទី %d នៃ 4",
+    wizardNextButton = "បន្ទាប់",
+    wizardStartButton = "ចាប់ផ្តើមប្រើ AuraPod",
+    wizardGrantedBadge = "បានអនុញ្ញាត ✓",
+    wizardActiveBadge = "សកម្ម ✓",
+    wizardNotGrantedBadge = "មិនទាន់អនុញ្ញាត",
+    wizardRequiredBadge = "ចាំបាច់",
+    wizardOptionalBadge = "ជម្រើសបន្ថែម • ណែនាំ",
+    wizardStep1Title = "Bluetooth និងឧបករណ៍នៅក្បែរ",
+    wizardStep1Subtitle = "ស្វែងរក Monster Aura fit D02 ដោយស្វ័យប្រវត្តិ អានកម្រិតថ្មពិតប្រាកដ និងបើក DSP តែពេលភ្ជាប់កាសប៉ុណ្ណោះ។",
+    wizardStep1Action = "អនុញ្ញាត Bluetooth",
+    wizardStep2Title = "ការជូនដំណឹងពេលភ្ជាប់ផ្ទាល់",
+    wizardStep2Subtitle = "បង្ហាញការជូនដំណឹងស្ងាត់ៗតែពេលភ្ជាប់ Monster Aura fit D02 ដើម្បីរក្សាម៉ាស៊ីនសំឡេងឱ្យដំណើរការជាប់ជានិច្ច។",
+    wizardStep2Action = "អនុញ្ញាតការជូនដំណឹង",
+    wizardStep3Title = "ស្ថិរភាពផ្ទៃក្រោយ",
+    wizardStep3Subtitle = "កំណត់ថ្មជា Unrestricted ដើម្បីកុំឱ្យ Android 15 និង Funtouch OS បិទម៉ាស៊ីនសំឡេងពេលបិទអេក្រង់។",
+    wizardStep3Action = "កំណត់ថ្ម Unrestricted",
+    wizardStep3ConfiguredBadge = "Unrestricted ✓",
+    wizardStep4Title = "ម៉ាស៊ីនសំឡេងកម្រិតខ្ពស់",
+    wizardStep4Subtitle = "ការអនុញ្ញាត DUMP តាម USB Debugging ជួយឱ្យ YouTube, TikTok, Telegram និង Browser ប្រើប្រាស់ DSP បានពេញលេញ។",
+    wizardStep4GuideToggle = "វិធីបើកតាម ADB (3 ជំហាន)",
+    wizardStep4Recheck = "ពិនិត្យស្ថានភាពម្តងទៀត",
+    wizardOpenSettingsFallback = "បើកការកំណត់កម្មវិធី",
 
     noHeadphonesConnected = "មិនមានកាសតភ្ជាប់ទេ",
     openCaseSubtitle = "បើកប្រអប់សាកថ្ម ឬភ្ជាប់តាមរយៈ Bluetooth",
@@ -648,14 +723,17 @@ val KhmerStrings = AppStrings(
     focusSoundsShortTitle = "សំឡេងផ្តោតអារម្មណ៍",
     focusSoundsAmbientHeader = "សំឡេងធម្មជាតិក្រៅបណ្តាញ",
     focusSoundOffDesc = "មិនមានសំឡេងផ្ទៃក្រោយសកម្មទេ",
-    focusSoundRain = "សំឡេងភ្លៀង",
-    focusSoundRainDesc = "ដំណក់ភ្លៀងធ្លាក់តិចៗ ជួយឱ្យស្ងប់អារម្មណ៍",
+    focusSoundSoftRain = "ភ្លៀងធ្លាក់ទន់ៗ",
+    focusSoundSoftRainDesc = "សំឡេងភ្លៀងកក់ក្តៅ គ្មានសំឡេងរំខានស្រួយ",
+    focusSoundDeepBrown = "Deep Brown Noise",
+    focusSoundDeepBrownDesc = "សំឡេងប្រេកង់ទាបទន់ភ្លន់ សម្រាប់ការផ្តោតអារម្មណ៍ និងគេង",
     focusSoundOcean = "រលកសមុទ្រ",
     focusSoundOceanDesc = "សំឡេងរលកសមុទ្របក់បោក សម្រាប់ការសម្រាក",
-    focusSoundFireplace = "ភ្លើងចង្ក្រានទន់ៗ",
-    focusSoundFireplaceDesc = "សំឡេងភ្លើងឆេះកក់ក្តៅ សម្រាប់ការសិក្សា",
-    focusSoundWhiteNoise = "White Noise",
-    focusSoundWhiteNoiseDesc = "សំឡេងថេរជួយកាត់បន្ថយការរំខានជុំវិញ",
+    focusSoundNightBreeze = "ខ្យល់រាត្រី",
+    focusSoundNightBreezeDesc = "សំឡេងខ្យល់បក់ល្វើយៗពេលយប់ ជួយឱ្យស្ងប់អារម្មណ៍",
+    focusSoundUploadedHeader = "សំឡេងដែលបានបង្ហោះផ្ទាល់ខ្លួន",
+    focusSoundUploadButton = "+ បង្ហោះសំឡេងផ្ទាល់ខ្លួន",
+    focusSoundUploadHint = "ជ្រើសរើសឯកសារ MP3, WAV, M4A, OGG ឬ FLAC ដើម្បីចាក់វិលជុំ",
     focusSoundPreviewHeader = "សាកល្បងសំឡេងផ្ទៃក្រោយ",
     focusSoundPlayingStatus = "កំពុងចាក់សាកល្បង • ក្រៅបណ្តាញ",
     focusSoundPausedStatus = "បានផ្អាកការសាកល្បង",
@@ -757,7 +835,7 @@ val KhmerStrings = AppStrings(
     audioDiagnosticsCopyLogsButton = "ចម្លងកំណត់ហេតុ",
     audioDiagnosticsCopyAdbButton = "ចម្លងពាក្យបញ្ជា ADB",
     audioDiagnosticsCopiedLabel = "បានចម្លង",
-    resetOnboardingLabel = "កំណត់ការចាប់ផ្តើមឡើងវិញ",
+    resetOnboardingLabel = "ដំណើរការការណែនាំដំឡើងឡើងវិញ",
     settingsFooterTemplate = "AuraPod Pro • រចនាសម្រាប់ Aura fit D02 • v%s",
 
     updateRequiredTitle = "ការអាប់ដេតកម្មវិធី",

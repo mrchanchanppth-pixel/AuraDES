@@ -35,7 +35,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -372,20 +376,25 @@ fun FocusSoundsScreen(
     uiState: AuraPodUiState,
     onBack: () -> Unit,
     onSelectSound: (FocusSoundOption) -> Unit,
+    onSelectCustomTrack: (String) -> Unit,
+    onUploadCustomAudio: () -> Unit,
+    onDeleteCustomTrack: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onVolumeChange: (Int) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val palette = LocalAuraPalette.current
+    val activeCustomTrack = uiState.activeCustomFocusTrack
+    val activeTitle = activeCustomTrack?.displayName ?: strings.focusSoundLabel(uiState.focusSound)
 
     UtilitySubPageScaffold(
         title = strings.focusSoundsShortTitle,
         backLabel = uiState.deviceName,
         onBack = onBack
     ) {
-        // Offline Ambient Preview Visualizer Card (shown when a sound is selected)
+        // Ambient & Custom Track Preview Visualizer Card
         AnimatedVisibility(
-            visible = uiState.focusSound != FocusSoundOption.OFF,
+            visible = uiState.hasActiveFocusAudio,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -411,11 +420,12 @@ fun FocusSoundsScreen(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = strings.focusSoundLabel(uiState.focusSound),
+                                    text = activeTitle,
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1
                                 )
                                 Text(
                                     text = if (uiState.focusSoundPlaying) {
@@ -484,20 +494,84 @@ fun FocusSoundsScreen(
             }
         }
 
-        // Apple-style Ambient Sound Selection List
+        // Apple-style Natural Built-In Ambient Sound Selection List
         IosSectionHeader(text = strings.focusSoundsAmbientHeader)
         IosGroupedCard(cornerRadius = 16.dp) {
             FocusSoundOption.entries.forEachIndexed { index, option ->
+                val isBuiltInSelected = activeCustomTrack == null && uiState.focusSound == option
                 IosCheckmarkOptionRow(
                     title = strings.focusSoundLabel(option),
                     subtitle = strings.focusSoundDesc(option),
-                    selected = uiState.focusSound == option,
+                    selected = isBuiltInSelected,
                     onClick = { onSelectSound(option) }
                 )
                 if (index < FocusSoundOption.entries.lastIndex) {
                     IosHairlineDivider(startIndent = 16.dp)
                 }
             }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // MY UPLOADED SOUNDS Section (+ Upload Custom Audio + Imported Tracks with Delete)
+        IosSectionHeader(text = strings.focusSoundUploadedHeader)
+        IosGroupedCard(cornerRadius = 16.dp) {
+            uiState.customFocusTracks.forEachIndexed { index, track ->
+                val isTrackSelected = uiState.activeCustomFocusTrackId == track.id
+                IosSettingsRow(
+                    title = track.displayName,
+                    titleColor = if (isTrackSelected) palette.accent else Color.White,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = if (isTrackSelected) palette.accent else palette.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isTrackSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            IconButton(
+                                onClick = { onDeleteCustomTrack(track.id) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = IosColors.DestructiveRed,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = { onSelectCustomTrack(track.id) }
+                )
+                IosHairlineDivider(startIndent = 16.dp)
+            }
+
+            IosSettingsRow(
+                title = strings.focusSoundUploadButton,
+                subtitle = if (uiState.customFocusTracks.isEmpty()) strings.focusSoundUploadHint else null,
+                titleColor = palette.accent,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.AddCircleOutline,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(21.dp)
+                    )
+                },
+                onClick = onUploadCustomAudio
+            )
         }
 
         IosSectionFooter(text = strings.focusSoundFooterDesc)

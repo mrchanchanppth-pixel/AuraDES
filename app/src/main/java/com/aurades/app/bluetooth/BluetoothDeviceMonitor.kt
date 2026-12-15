@@ -31,6 +31,7 @@ data class BluetoothConnectionSnapshot(
     val hasPermission: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val isConnected: Boolean = false,
+    val isTargetAuraConnected: Boolean = false,
     val connectedDeviceName: String? = null,
     val batteryPercent: Int? = null,
     val activeCodecLabel: String? = null
@@ -140,6 +141,28 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
             ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /**
+     * Synchronous live check verifying Bluetooth is ON and Monster Aura fit D02 is actively connected.
+     */
+    fun isTargetAuraConnectedNow(): Boolean {
+        val btOn = try {
+            bluetoothManager?.adapter?.isEnabled == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!btOn) {
+            if (_state.value.isTargetAuraConnected || _state.value.isConnected || _state.value.isBluetoothEnabled) {
+                refresh()
+            }
+            return false
+        }
+        if (!isStarted) {
+            refresh()
+        }
+        val snap = _state.value
+        return snap.isBluetoothEnabled && snap.isTargetAuraConnected
+    }
+
     @Synchronized
     fun startMonitoring() {
         if (!isStarted) {
@@ -229,18 +252,31 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
         val audioBtOutput = findActiveBluetoothAudioOutput()
 
-        if (!hasPerm || adapter == null || !btEnabled) {
+        if (!btEnabled || adapter == null) {
+            activeDeviceAddressInternal = null
+            _state.value = BluetoothConnectionSnapshot(
+                hasPermission = hasPerm,
+                isBluetoothEnabled = btEnabled,
+                isConnected = false,
+                isTargetAuraConnected = false
+            )
+            return
+        }
+
+        if (!hasPerm) {
             // Even before BLUETOOTH_CONNECT is granted, AudioDeviceInfo can report an active BT audio route
             if (audioBtOutput != null) {
                 val routeName = BluetoothCodecMapper.normalizeDeviceName(audioBtOutput.productName?.toString())
                     .takeIf { it.isNotBlank() }
                 val routeAddress = audioBtOutput.address.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+                val targetAura = BluetoothCodecMapper.isTargetAuraConnected(true, routeName)
                 activeDeviceAddressInternal = routeAddress
                 val codec = BluetoothCodecMapper.audioFormatEncodingsToLabel(audioBtOutput.encodings)
                 _state.value = BluetoothConnectionSnapshot(
-                    hasPermission = hasPerm,
+                    hasPermission = false,
                     isBluetoothEnabled = true,
-                    isConnected = true,
+                    isConnected = targetAura,
+                    isTargetAuraConnected = targetAura,
                     connectedDeviceName = routeName,
                     batteryPercent = routeAddress?.let {
                         BluetoothCodecMapper.sanitizeBatteryPercent(batteryCacheByAddress[it])
@@ -250,9 +286,10 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
             } else {
                 activeDeviceAddressInternal = null
                 _state.value = BluetoothConnectionSnapshot(
-                    hasPermission = hasPerm,
-                    isBluetoothEnabled = btEnabled,
-                    isConnected = false
+                    hasPermission = false,
+                    isBluetoothEnabled = true,
+                    isConnected = false,
+                    isTargetAuraConnected = false
                 )
             }
             return
@@ -277,18 +314,19 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         } ?: audioBtOutput?.productName?.toString()?.let {
             BluetoothCodecMapper.normalizeDeviceName(it).takeIf { n -> n.isNotBlank() }
         }
+        val targetAuraConnected = isConnected && BluetoothCodecMapper.isTargetAuraConnected(true, connectedName)
         val connectedAddress = activeConnectedDevice?.address
             ?: audioBtOutput?.address?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
-        activeDeviceAddressInternal = if (isConnected) connectedAddress else null
+        activeDeviceAddressInternal = if (targetAuraConnected) connectedAddress else null
 
-        val batteryPercent = if (isConnected) {
+        val batteryPercent = if (targetAuraConnected) {
             activeConnectedDevice?.let { readDeviceBatteryLevel(it) }
                 ?: connectedAddress?.let { BluetoothCodecMapper.sanitizeBatteryPercent(batteryCacheByAddress[it]) }
         } else {
             null
         }
 
-        val codecLabel = if (isConnected) {
+        val codecLabel = if (targetAuraConnected) {
             readActiveCodecLabel(activeConnectedDevice, audioBtOutput)
         } else {
             null
@@ -297,7 +335,8 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
         _state.value = BluetoothConnectionSnapshot(
             hasPermission = true,
             isBluetoothEnabled = true,
-            isConnected = isConnected,
+            isConnected = targetAuraConnected,
+            isTargetAuraConnected = targetAuraConnected,
             connectedDeviceName = connectedName,
             batteryPercent = batteryPercent,
             activeCodecLabel = codecLabel

@@ -41,6 +41,14 @@ object BluetoothCodecMapper {
     }
 
     /**
+     * Pure connection gate: DSP & persistent notification are strictly active ONLY when
+     * Bluetooth is ON AND Monster Aura fit D02 is actively connected.
+     */
+    fun isTargetAuraConnected(isBluetoothEnabled: Boolean, connectedDeviceName: String?): Boolean {
+        return isBluetoothEnabled && isTargetAuraDevice(connectedDeviceName)
+    }
+
+    /**
      * Returns a valid percentage in 0..100, or null if Android/device reports -1 / unknown.
      * Never invents fake battery numbers.
      */

@@ -321,7 +321,8 @@ fun ConnectedScreen(
                     // 3. Background Focus Sounds
                     IosSettingsRow(
                         title = strings.focusSoundsTitle,
-                        valueText = strings.focusSoundLabel(uiState.focusSound),
+                        valueText = uiState.activeCustomFocusTrack?.displayName
+                            ?: strings.focusSoundLabel(uiState.focusSound),
                         showChevron = true,
                         leadingIcon = {
                             Icon(

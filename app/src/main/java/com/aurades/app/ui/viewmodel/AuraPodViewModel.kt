@@ -26,6 +26,7 @@ import com.aurades.app.data.AccentColorOption
 import com.aurades.app.data.AiGenreProfile
 import com.aurades.app.data.AppLanguage
 import com.aurades.app.data.AuraPodUiState
+import com.aurades.app.data.CustomFocusTrack
 import com.aurades.app.data.FocusSoundOption
 import com.aurades.app.data.ManualCheckStatus
 import com.aurades.app.data.MicBoostMode
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 class AuraPodViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -96,13 +98,13 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     private fun observeBluetoothState() {
         viewModelScope.launch {
             bluetoothMonitor.state.collect { bt ->
-                val becameConnected = !lastRealBtConnected && bt.isConnected
-                val becameDisconnected = lastRealBtConnected && !bt.isConnected
-                lastRealBtConnected = bt.isConnected
+                val targetConnected = bt.isBluetoothEnabled && bt.isTargetAuraConnected
+                val becameConnected = !lastRealBtConnected && targetConnected
+                val becameDisconnected = lastRealBtConnected && !targetConnected
+                lastRealBtConnected = targetConnected
 
                 _uiState.update { current ->
-                    val realConnected = bt.isConnected
-                    val effectiveName = if (realConnected && !bt.connectedDeviceName.isNullOrBlank()) {
+                    val effectiveName = if (targetConnected && !bt.connectedDeviceName.isNullOrBlank()) {
                         bt.connectedDeviceName
                     } else {
                         current.deviceName
@@ -110,32 +112,33 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
 
                     current.copy(
                         deviceName = effectiveName,
-                        batteryLevel = if (realConnected) bt.batteryPercent else null,
-                        detectedAudioCodec = if (realConnected) bt.activeCodecLabel else null,
-                        isRealBluetoothConnected = realConnected,
-                        isConnected = realConnected,
+                        batteryLevel = if (targetConnected) bt.batteryPercent else null,
+                        detectedAudioCodec = if (targetConnected) bt.activeCodecLabel else null,
+                        isRealBluetoothConnected = targetConnected,
+                        isConnected = targetConnected,
                         isConnecting = false
                     )
                 }
 
-                if (becameDisconnected) {
-                    stopSidetoneAndRestoreBluetooth()
-                    stopSpeakerCleanerIfRunning()
-                }
-
-                if (becameConnected && _uiState.value.isLoaded) {
+                val appCtx = getApplication<Application>().applicationContext
+                if (!targetConnected) {
+                    auraAudioEngine.setDspProcessingEnabled(false)
+                    AuraAudioService.stop(appCtx)
+                    if (becameDisconnected) {
+                        stopSidetoneAndRestoreBluetooth()
+                        stopSpeakerCleanerIfRunning()
+                    }
+                } else if (becameConnected && _uiState.value.isLoaded) {
+                    auraAudioEngine.setDspProcessingEnabled(true)
                     if (_uiState.value.autoConnect) {
                         applyCurrentDspTuning()
                     }
-                    // Freshly bind Global Session 0 + all active sessions to the newly connected Bluetooth A2DP mix
+                    // Freshly bind DSP sessions to the newly connected Monster Aura fit D02 A2DP mix
                     auraAudioEngine.reattachAllSessions()
                     auraAudioEngine.verifyAndHealActiveSessions()
                     safeVolumeController.enforceWithAbsoluteVolumeRetry()
                     if (_uiState.value.backgroundService) {
-                        AuraAudioService.start(
-                            getApplication<Application>().applicationContext,
-                            _uiState.value.soundMode
-                        )
+                        AuraAudioService.start(appCtx, _uiState.value.soundMode)
                     }
                 }
             }
@@ -163,12 +166,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     when {
                         focusState.isServiceRunning -> current.copy(
                             focusSound = focusState.sound,
+                            activeCustomFocusTrackId = focusState.customTrackId,
                             focusSoundPlaying = focusState.isPlaying,
                             focusSoundVolume = focusState.volumePercent
                         )
 
                         focusState.stoppedExternally -> current.copy(
                             focusSound = FocusSoundOption.OFF,
+                            activeCustomFocusTrackId = null,
                             focusSoundPlaying = false
                         )
 
@@ -176,7 +181,11 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 if (focusState.stoppedExternally) {
-                    repository.saveFocusSound(FocusSoundOption.OFF, _uiState.value.focusSoundVolume)
+                    repository.saveFocusSound(
+                        sound = FocusSoundOption.OFF,
+                        volume = _uiState.value.focusSoundVolume,
+                        activeCustomTrackId = null
+                    )
                 }
             }
         }
@@ -205,11 +214,16 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val btSnap = bluetoothMonitor.state.value
-            val hydratedName = if (btSnap.isConnected && !btSnap.connectedDeviceName.isNullOrBlank()) {
+            val targetConnected = btSnap.isBluetoothEnabled && btSnap.isTargetAuraConnected
+            lastRealBtConnected = targetConnected
+            val hydratedName = if (targetConnected && !btSnap.connectedDeviceName.isNullOrBlank()) {
                 btSnap.connectedDeviceName
             } else {
                 prefs.deviceName
             }
+
+            val focusRunning = FocusSoundStateHolder.isServiceRunning()
+            val focusSvcState = FocusSoundStateHolder.state.value
 
             _uiState.update { current ->
                 current.copy(
@@ -221,10 +235,10 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     accentColor = prefs.accentColor,
                     language = prefs.language,
                     deviceName = hydratedName,
-                    batteryLevel = if (btSnap.isConnected) btSnap.batteryPercent else null,
-                    detectedAudioCodec = if (btSnap.isConnected) btSnap.activeCodecLabel else null,
-                    isRealBluetoothConnected = btSnap.isConnected,
-                    isConnected = btSnap.isConnected,
+                    batteryLevel = if (targetConnected) btSnap.batteryPercent else null,
+                    detectedAudioCodec = if (targetConnected) btSnap.activeCodecLabel else null,
+                    isRealBluetoothConnected = targetConnected,
+                    isConnected = targetConnected,
                     batteryOptimizationPrompted = prefs.batteryOptimizationPrompted,
                     soundMode = prefs.soundMode,
                     lastManualSoundMode = prefs.lastManualSoundMode,
@@ -248,19 +262,11 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
                     backgroundService = prefs.backgroundService,
                     safeVolumeEnabled = prefs.safeVolumeEnabled,
                     safeVolumeLimit = prefs.safeVolumeLimit,
-                    focusSound = if (FocusSoundStateHolder.isServiceRunning()) {
-                        FocusSoundStateHolder.state.value.sound
-                    } else {
-                        prefs.focusSound
-                    },
-                    focusSoundPlaying = FocusSoundStateHolder.state.value.let {
-                        it.isServiceRunning && it.isPlaying
-                    },
-                    focusSoundVolume = if (FocusSoundStateHolder.isServiceRunning()) {
-                        FocusSoundStateHolder.state.value.volumePercent
-                    } else {
-                        prefs.focusSoundVolume
-                    },
+                    focusSound = if (focusRunning) focusSvcState.sound else prefs.focusSound,
+                    focusSoundPlaying = focusRunning && focusSvcState.isPlaying,
+                    focusSoundVolume = if (focusRunning) focusSvcState.volumePercent else prefs.focusSoundVolume,
+                    customFocusTracks = prefs.customFocusTracks,
+                    activeCustomFocusTrackId = if (focusRunning) focusSvcState.customTrackId else prefs.activeCustomFocusTrackId,
                     audioBalance = prefs.audioBalance
                 )
             }
@@ -275,12 +281,16 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             auraAudioEngine.setDumpDiscoveryEnabled(
                 DumpSessionDiscoverer.isDumpPermissionGranted(appCtx)
             )
+            // Strict connection gate: DSP & persistent notification activate ONLY when Monster Aura fit D02 is connected
+            auraAudioEngine.setDspProcessingEnabled(targetConnected)
             auraAudioEngine.setStereoBalance(UtilityHelpers.balanceToNormalized(prefs.audioBalance))
-            if (prefs.autoConnect || btSnap.isConnected) {
+            if (prefs.autoConnect || targetConnected) {
                 applyCurrentDspTuning()
             }
-            if (prefs.backgroundService) {
-                AuraAudioService.start(getApplication<Application>().applicationContext, prefs.soundMode)
+            if (prefs.backgroundService && targetConnected) {
+                AuraAudioService.start(appCtx, prefs.soundMode)
+            } else {
+                AuraAudioService.stop(appCtx)
             }
         }
     }
@@ -363,8 +373,14 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun onRuntimePermissionsUpdated() {
         bluetoothMonitor.onPermissionStatusChanged()
         val snap = _uiState.value
-        if (snap.isLoaded && snap.backgroundService && !AuraAudioService.isRunning) {
-            AuraAudioService.start(getApplication<Application>().applicationContext, snap.soundMode)
+        val appCtx = getApplication<Application>().applicationContext
+        val connected = bluetoothMonitor.isTargetAuraConnectedNow()
+        auraAudioEngine.setDumpDiscoveryEnabled(DumpSessionDiscoverer.isDumpPermissionGranted(appCtx))
+        auraAudioEngine.setDspProcessingEnabled(connected)
+        if (snap.isLoaded && snap.backgroundService && connected && !AuraAudioService.isRunning) {
+            AuraAudioService.start(appCtx, snap.soundMode)
+        } else if (!connected) {
+            AuraAudioService.stop(appCtx)
         }
     }
 
@@ -591,6 +607,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 focusSound = option,
+                activeCustomFocusTrackId = null,
                 focusSoundPlaying = option != FocusSoundOption.OFF
             )
         }
@@ -599,12 +616,84 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         } else {
             FocusSoundService.play(context, option, vol)
         }
-        viewModelScope.launch { repository.saveFocusSound(option, vol) }
+        viewModelScope.launch {
+            repository.saveFocusSound(option, vol, activeCustomTrackId = null)
+        }
+    }
+
+    fun importCustomFocusTrack(displayName: String, uriString: String) {
+        val cleanName = displayName.trim().ifEmpty { "Custom Audio" }
+        val cleanUri = uriString.trim()
+        if (cleanUri.isEmpty()) return
+
+        val currentTracks = _uiState.value.customFocusTracks
+        val existing = currentTracks.firstOrNull { it.uriString == cleanUri }
+        if (existing != null) {
+            selectCustomFocusTrack(existing.id)
+            return
+        }
+
+        val newTrack = CustomFocusTrack(
+            id = UUID.randomUUID().toString(),
+            displayName = cleanName,
+            uriString = cleanUri
+        )
+        val updatedList = currentTracks + newTrack
+        _uiState.update { it.copy(customFocusTracks = updatedList) }
+        viewModelScope.launch { repository.saveCustomFocusTracks(updatedList) }
+        selectCustomFocusTrack(newTrack.id)
+    }
+
+    fun selectCustomFocusTrack(trackId: String) {
+        val track = _uiState.value.customFocusTracks.firstOrNull { it.id == trackId } ?: return
+        val context = getApplication<Application>().applicationContext
+        val vol = _uiState.value.focusSoundVolume
+
+        // Audio Conflict Guard against 165 Hz Speaker Cleaner & Microphone Sidetone
+        stopSidetoneAndRestoreBluetooth()
+        stopSpeakerCleanerIfRunning()
+
+        _uiState.update {
+            it.copy(
+                focusSound = FocusSoundOption.OFF,
+                activeCustomFocusTrackId = track.id,
+                focusSoundPlaying = true
+            )
+        }
+        FocusSoundService.playCustom(context, track, vol)
+        viewModelScope.launch {
+            repository.saveFocusSound(FocusSoundOption.OFF, vol, activeCustomTrackId = track.id)
+        }
+    }
+
+    fun deleteCustomFocusTrack(trackId: String) {
+        val current = _uiState.value
+        val updatedList = current.customFocusTracks.filterNot { it.id == trackId }
+        val wasActive = current.activeCustomFocusTrackId == trackId
+        val context = getApplication<Application>().applicationContext
+
+        _uiState.update {
+            it.copy(
+                customFocusTracks = updatedList,
+                activeCustomFocusTrackId = if (wasActive) null else it.activeCustomFocusTrackId,
+                focusSoundPlaying = if (wasActive) false else it.focusSoundPlaying
+            )
+        }
+        if (wasActive) {
+            FocusSoundService.stop(context)
+        }
+        viewModelScope.launch {
+            repository.saveCustomFocusTracks(updatedList)
+            if (wasActive) {
+                repository.saveFocusSound(FocusSoundOption.OFF, current.focusSoundVolume, activeCustomTrackId = null)
+            }
+        }
     }
 
     fun toggleFocusSoundPreview() {
         val current = _uiState.value
-        if (current.focusSound == FocusSoundOption.OFF) return
+        val activeCustom = current.activeCustomFocusTrack
+        if (activeCustom == null && current.focusSound == FocusSoundOption.OFF) return
         if (!current.focusSoundPlaying) {
             stopSidetoneAndRestoreBluetooth()
             stopSpeakerCleanerIfRunning()
@@ -613,6 +702,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         FocusSoundService.togglePause(
             context = context,
             fallbackSound = current.focusSound,
+            fallbackCustomTrack = activeCustom,
             volumePercent = current.focusSoundVolume
         )
     }
@@ -625,7 +715,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         focusVolumePersistJob = viewModelScope.launch {
             delay(150L)
             val snap = _uiState.value
-            repository.saveFocusSound(snap.focusSound, snap.focusSoundVolume)
+            repository.saveFocusSound(snap.focusSound, snap.focusSoundVolume, snap.activeCustomFocusTrackId)
         }
     }
 
@@ -743,7 +833,7 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
     fun setBackgroundService(enabled: Boolean) {
         _uiState.update { it.copy(backgroundService = enabled) }
         val context = getApplication<Application>().applicationContext
-        if (enabled) {
+        if (enabled && bluetoothMonitor.isTargetAuraConnectedNow()) {
             AuraAudioService.start(context, _uiState.value.soundMode)
         } else {
             AuraAudioService.stop(context)
@@ -1076,10 +1166,17 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         bluetoothMonitor.refresh()
         safeVolumeController.enforceWithAbsoluteVolumeRetry()
         val snap = _uiState.value
+        val appCtx = getApplication<Application>().applicationContext
         if (snap.isLoaded) {
-            auraAudioEngine.verifyAndHealActiveSessions()
-            if (snap.backgroundService && !AuraAudioService.isRunning) {
-                AuraAudioService.start(getApplication<Application>().applicationContext, snap.soundMode)
+            val connected = bluetoothMonitor.isTargetAuraConnectedNow()
+            auraAudioEngine.setDspProcessingEnabled(connected)
+            if (connected) {
+                auraAudioEngine.verifyAndHealActiveSessions()
+                if (snap.backgroundService && !AuraAudioService.isRunning) {
+                    AuraAudioService.start(appCtx, snap.soundMode)
+                }
+            } else {
+                AuraAudioService.stop(appCtx)
             }
         }
         val state = snap.updateDialogState

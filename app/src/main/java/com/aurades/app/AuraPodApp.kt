@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -151,9 +152,9 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
         }
     }
 
-    // Standard Android 15 startup runtime permissions (POST_NOTIFICATIONS + BLUETOOTH_CONNECT)
-    LaunchedEffect(uiState.isLoaded) {
-        if (uiState.isLoaded && !askedStartupPermissions) {
+    // Only auto-prompt startup runtime permissions AFTER the 4-step Setup Wizard is completed
+    LaunchedEffect(uiState.isLoaded, uiState.onboardingCompleted) {
+        if (uiState.isLoaded && uiState.onboardingCompleted && !askedStartupPermissions) {
             askedStartupPermissions = true
             requestEssentialPermissionsIfNeeded()
         }
@@ -246,11 +247,9 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                     ) {
                         composable(AuraRoutes.ONBOARDING) {
                             OnboardingScreen(
-                                uiState = uiState,
-                                onToggleNearby = viewModel::setPermNearbyDevices,
-                                onToggleAudio = viewModel::setPermAudioProcessing,
-                                onToggleAnalyzer = viewModel::setPermLiveSoundAnalyzer,
+                                onPermissionsUpdated = viewModel::onRuntimePermissionsUpdated,
                                 onContinue = {
+                                    viewModel.markBatteryOptimizationPrompted()
                                     viewModel.completeOnboarding {
                                         val nextRoute = if (uiState.isRealBluetoothConnected) {
                                             AuraRoutes.CONNECTED
@@ -430,6 +429,26 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                         }
 
                         composable(AuraRoutes.UTILITY_FOCUS_SOUNDS) {
+                            val customAudioPickerLauncher = rememberLauncherForActivityResult(
+                                contract = ActivityResultContracts.OpenDocument()
+                            ) { uri ->
+                                if (uri != null) {
+                                    try {
+                                        context.contentResolver.takePersistableUriPermission(
+                                            uri,
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                        )
+                                    } catch (_: SecurityException) {
+                                        // Some document providers only grant temporary read access
+                                    } catch (_: Exception) {
+                                        // Ignore
+                                    }
+                                    val displayName = resolveDocumentDisplayName(context, uri)
+                                    requestNotificationPermissionIfNeeded()
+                                    viewModel.importCustomFocusTrack(displayName, uri.toString())
+                                }
+                            }
+
                             FocusSoundsScreen(
                                 uiState = uiState,
                                 onBack = { navController.popBackStack() },
@@ -439,8 +458,20 @@ fun AuraPodApp(viewModel: AuraPodViewModel) {
                                     }
                                     viewModel.selectFocusSound(option)
                                 },
+                                onSelectCustomTrack = { trackId ->
+                                    requestNotificationPermissionIfNeeded()
+                                    viewModel.selectCustomFocusTrack(trackId)
+                                },
+                                onUploadCustomAudio = {
+                                    try {
+                                        customAudioPickerLauncher.launch(arrayOf("audio/*"))
+                                    } catch (_: Exception) {
+                                        // Ignore if no document picker available
+                                    }
+                                },
+                                onDeleteCustomTrack = viewModel::deleteCustomFocusTrack,
                                 onTogglePlayPause = {
-                                    if (!uiState.focusSoundPlaying && uiState.focusSound != FocusSoundOption.OFF) {
+                                    if (!uiState.focusSoundPlaying && uiState.hasActiveFocusAudio) {
                                         requestNotificationPermissionIfNeeded()
                                     }
                                     viewModel.toggleFocusSoundPreview()
@@ -573,4 +604,25 @@ private fun requestIgnoreBatteryOptimizationsSafely(context: Context) {
             // Ignore on restricted OEM builds
         }
     }
+}
+
+private fun resolveDocumentDisplayName(context: Context, uri: Uri): String {
+    val queried = try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+    val raw = queried?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')
+        ?: "Custom Audio"
+    return raw.substringBeforeLast('.', raw).ifBlank { raw }
 }

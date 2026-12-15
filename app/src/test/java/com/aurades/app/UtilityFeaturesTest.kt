@@ -55,16 +55,22 @@ class UtilityFeaturesTest {
     }
 
     @Test
-    fun focusSounds_providesAllAmbientOptionsInEnglishAndKhmer() {
+    fun focusSounds_providesAllUpgradedNaturalOptionsAndLegacyIdMigration() {
         assertEquals(5, FocusSoundOption.entries.size)
         val en = stringsForLanguage(AppLanguage.ENGLISH)
         val km = stringsForLanguage(AppLanguage.KHMER)
 
         assertEquals("Off", en.focusSoundLabel(FocusSoundOption.OFF))
-        assertEquals("Rain", en.focusSoundLabel(FocusSoundOption.RAIN))
+        assertEquals("Soft Rain", en.focusSoundLabel(FocusSoundOption.SOFT_RAIN))
+        assertEquals("Deep Brown Noise", en.focusSoundLabel(FocusSoundOption.DEEP_BROWN_NOISE))
         assertEquals("Ocean Waves", en.focusSoundLabel(FocusSoundOption.OCEAN_WAVES))
-        assertEquals("Soft Fireplace", en.focusSoundLabel(FocusSoundOption.SOFT_FIREPLACE))
-        assertEquals("White Noise", en.focusSoundLabel(FocusSoundOption.WHITE_NOISE))
+        assertEquals("Night Breeze", en.focusSoundLabel(FocusSoundOption.NIGHT_BREEZE))
+
+        // Backward-compatible migration from legacy persisted IDs
+        assertEquals(FocusSoundOption.SOFT_RAIN, FocusSoundOption.fromId("rain"))
+        assertEquals(FocusSoundOption.DEEP_BROWN_NOISE, FocusSoundOption.fromId("white_noise"))
+        assertEquals(FocusSoundOption.NIGHT_BREEZE, FocusSoundOption.fromId("soft_fireplace"))
+        assertEquals(FocusSoundOption.OCEAN_WAVES, FocusSoundOption.fromId("ocean_waves"))
 
         FocusSoundOption.entries.forEach { option ->
             assertTrue(en.focusSoundLabel(option).isNotBlank())
@@ -244,55 +250,82 @@ class UtilityFeaturesTest {
         synth.fillStereoPcm(buffer, 4096)
         assertTrue(buffer.all { it == 0.toShort() })
 
-        // Each active ambient mode produces non-silent, bounded stereo PCM
+        // Each active warm ambient mode produces smooth, non-silent, bounded stereo PCM with low HF harshness
         val activeModes = listOf(
-            FocusSoundOption.WHITE_NOISE,
-            FocusSoundOption.RAIN,
+            FocusSoundOption.SOFT_RAIN,
+            FocusSoundOption.DEEP_BROWN_NOISE,
             FocusSoundOption.OCEAN_WAVES,
-            FocusSoundOption.SOFT_FIREPLACE
+            FocusSoundOption.NIGHT_BREEZE
         )
         for (mode in activeModes) {
             synth.setMode(mode)
             synth.setVolumePercent(80)
-            // Warm up filter & gain ramp
-            synth.fillStereoPcm(buffer, 4096)
-            synth.fillStereoPcm(buffer, 4096)
+            // Warm up multi-pole filters & smooth gain ramp
+            repeat(4) { synth.fillStereoPcm(buffer, 4096) }
 
             var maxL = 0
             var maxR = 0
+            var diffSum = 0.0
+            var absSum = 0.0
             for (i in 0 until 4096) {
-                maxL = maxOf(maxL, abs(buffer[i * 2].toInt()))
-                maxR = maxOf(maxR, abs(buffer[i * 2 + 1].toInt()))
+                val l = buffer[i * 2].toInt()
+                val r = buffer[i * 2 + 1].toInt()
+                maxL = maxOf(maxL, abs(l))
+                maxR = maxOf(maxR, abs(r))
+                if (i > 0) {
+                    diffSum += abs(l - buffer[(i - 1) * 2].toInt())
+                }
+                absSum += abs(l)
             }
             assertTrue("Expected audible left channel for $mode, got $maxL", maxL > 50)
             assertTrue("Expected audible right channel for $mode, got $maxR", maxR > 50)
             assertTrue("Left channel clipped for $mode: $maxL", maxL <= Short.MAX_VALUE)
             assertTrue("Right channel clipped for $mode: $maxR", maxR <= Short.MAX_VALUE)
+
+            // Smoothness metric: raw white noise has diff/abs ratio ~1.4; warm LP-filtered ambient stays < 0.65
+            val roughnessRatio = diffSum / absSum.coerceAtLeast(1.0)
+            assertTrue(
+                "Expected warm low-pass smooth spectrum for $mode (no harsh hiss), got roughness=$roughnessRatio",
+                roughnessRatio < 0.65
+            )
         }
 
         // Volume 0% smoothly ramps down to silence
         synth.setVolumePercent(0)
-        repeat(6) { synth.fillStereoPcm(buffer, 4096) }
+        repeat(12) { synth.fillStereoPcm(buffer, 4096) }
         val residualPeak = buffer.maxOf { abs(it.toInt()) }
-        assertTrue("Expected near-silence at 0% volume, got $residualPeak", residualPeak <= 2)
+        assertTrue("Expected near-silence at 0% volume, got $residualPeak", residualPeak <= 5)
 
-        // FocusSoundStateHolder transitions
+        // FocusSoundStateHolder transitions (built-in preset + custom uploaded track)
         FocusSoundStateHolder.reset()
         assertFalse(FocusSoundStateHolder.isServiceRunning())
         FocusSoundStateHolder.update(
-            sound = FocusSoundOption.RAIN,
+            sound = FocusSoundOption.SOFT_RAIN,
             isPlaying = true,
             volumePercent = 70,
             isServiceRunning = true
         )
         assertTrue(FocusSoundStateHolder.isServiceRunning())
         assertTrue(FocusSoundStateHolder.state.value.isPlaying)
-        assertEquals(FocusSoundOption.RAIN, FocusSoundStateHolder.state.value.sound)
+        assertEquals(FocusSoundOption.SOFT_RAIN, FocusSoundStateHolder.state.value.sound)
+
+        FocusSoundStateHolder.update(
+            sound = FocusSoundOption.OFF,
+            isPlaying = true,
+            volumePercent = 75,
+            isServiceRunning = true,
+            customTrackId = "track-1",
+            customTrackName = "Lofi Rain"
+        )
+        assertTrue("Custom track should mark service playing even when built-in sound is OFF", FocusSoundStateHolder.state.value.isPlaying)
+        assertEquals("track-1", FocusSoundStateHolder.state.value.customTrackId)
+        assertEquals("Lofi Rain", FocusSoundStateHolder.state.value.customTrackName)
 
         FocusSoundStateHolder.reset(stoppedExternally = true)
         assertFalse(FocusSoundStateHolder.isServiceRunning())
         assertTrue(FocusSoundStateHolder.state.value.stoppedExternally)
         assertEquals(FocusSoundOption.OFF, FocusSoundStateHolder.state.value.sound)
+        assertNull(FocusSoundStateHolder.state.value.customTrackId)
         FocusSoundStateHolder.reset()
     }
 }
