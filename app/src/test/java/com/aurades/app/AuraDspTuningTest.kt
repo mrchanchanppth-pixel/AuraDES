@@ -1,5 +1,6 @@
 package com.aurades.app
 
+import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.AuraDspTuning
 import com.aurades.app.bluetooth.BluetoothCodecMapper
 import com.aurades.app.bluetooth.BluetoothDeviceSummary
@@ -127,7 +128,7 @@ class AuraDspTuningTest {
 
     @Test
     fun soundModes_deliverAirPodsStandardAiAdaptiveWide3dSpatialAndFlatNaturalBaseline() {
-        // 1. Natural default baseline: exact 0 dB flat, Virtualizer off, MBC bypassed for clear A/B contrast
+        // 1. Natural default baseline: exact 0 dB flat, Virtualizer off, MBC off, Limiter off
         val naturalFlat = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.NATURAL,
             subBassPercent = SubBassPreset.OFF.targetPercent,
@@ -139,44 +140,37 @@ class AuraDspTuningTest {
         }
         assertEquals(0, naturalFlat.virtualizerStrength)
         assertFalse(naturalFlat.mbcEnabled)
-        assertTrue(naturalFlat.limiter.enabled)
+        assertFalse(naturalFlat.limiter.enabled)
 
-        // 2. AI Adaptive: AirPods Pro 3 ("Warm, Deep & Smooth" fatigue-free signature)
+        // 2. AI Adaptive: Warm balanced clarity
         val ai = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.AI_ADAPTIVE,
             subBassPercent = 0,
             surroundPercent = 0,
             vocalPercent = 0
         )
-        assertEquals(7.0f, ai.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(7.5f, ai.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
-        assertEquals(-3.5f, ai.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(2.0f, ai.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(2.5f, ai.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
-        assertEquals(-0.5f, ai.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
+        val expectedAi = floatArrayOf(0.0f, 3.5f, 2.0f, 0.0f, 0.0f, 2.5f, 3.5f, 3.0f, 0.0f, 0.0f)
+        for (i in expectedAi.indices) {
+            assertEquals("AI Adaptive band $i mismatch", expectedAi[i], ai.preEqGainsDb[i], 0.01f)
+        }
         assertEquals(500, ai.virtualizerStrength)
-        assertTrue(ai.mbcEnabled)
+        assertFalse(ai.mbcEnabled)
         assertTrue(ai.limiter.enabled)
 
-        // 3. 3D Spatial: AirPods Pro 3 Cinema / Movie Spatial Audio (800/1000 stage + dialogue lock)
+        // 3. 3D Spatial: Distinct wide air & vocal presence (800/1000 stage)
         val spatial = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.SPATIAL_3D,
             subBassPercent = SubBassPreset.PUNCHY.targetPercent,
             surroundPercent = SurroundPreset.CINEMA_3D.targetPercent,
             vocalPercent = VocalPreset.ENHANCED.targetPercent
         )
+        val expectedSpatial = floatArrayOf(2.0f, 2.5f, 0.0f, -2.0f, 0.0f, 0.0f, 3.0f, 4.5f, 6.0f, 5.5f)
+        for (i in expectedSpatial.indices) {
+            assertEquals("3D Spatial band $i mismatch", expectedSpatial[i], spatial.preEqGainsDb[i], 0.01f)
+        }
         assertEquals(800, spatial.virtualizerStrength)
-        assertEquals(7.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_32_HZ], 0.01f)
-        assertEquals(6.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_64_HZ], 0.01f)
-        assertEquals(0.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_125_HZ], 0.01f)
-        assertEquals(-3.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_250_HZ], 0.01f)
-        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_2000_HZ], 0.01f)
-        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_4000_HZ], 0.01f)
-        assertEquals(1.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_8000_HZ], 0.01f)
-        assertEquals(0.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_16000_HZ], 0.01f)
-        assertTrue(spatial.mbcEnabled)
+        assertFalse(spatial.mbcEnabled)
+        assertTrue(spatial.limiter.enabled)
 
         // Stage 2 Stereo Balance math remains completely orthogonal
         val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(-0.5f)
@@ -195,12 +189,12 @@ class AuraDspTuningTest {
 
         assertEquals(SoundMode.SUB_BASS_3D, profile.soundMode)
         assertTrue(profile.preEqEnabled)
-        assertTrue(profile.mbcEnabled)
+        assertFalse(profile.mbcEnabled)
         assertEquals(800, profile.virtualizerStrength)
 
         // Exact 10-band studio Sub-Bass 3D EQ curve
         val expectedGains = floatArrayOf(
-            7.5f, 6.5f, 2.5f, -2.5f, 0.0f, 1.0f, 2.5f, 3.5f, 4.5f, 4.0f
+            9.5f, 8.5f, 3.5f, -3.5f, -1.0f, 1.5f, 3.5f, 4.5f, 6.0f, 5.0f
         )
         assertEquals(AuraDspTuning.EQ_BAND_COUNT, profile.preEqGainsDb.size)
         for (i in expectedGains.indices) {
@@ -215,6 +209,41 @@ class AuraDspTuningTest {
         assertEquals(5.0f, limiter.attackTimeMs, 0.01f)
         assertEquals(60.0f, limiter.releaseTimeMs, 0.01f)
         assertEquals(0.0f, limiter.postGainDb, 0.01f)
+    }
+
+    @Test
+    fun zeroClickInPlaceDiffing_updatesOnlyChangedEqBandsAndChangedLimiter() {
+        val naturalGains = FloatArray(AuraDspTuning.EQ_BAND_COUNT) { 0.0f }
+        val aiGains = AuraDspTuning.AI_ADAPTIVE_EQ_GAINS_DB
+        val subBass3dGains = AuraDspTuning.SUB_BASS_3D_EQ_GAINS_DB
+
+        // First apply with null cache updates all 10 bands
+        assertEquals((0..9).toList(), AuraAudioEngine.computeChangedEqBandIndices(null, naturalGains))
+
+        // Identical gains produce zero band updates (zero IPC)
+        assertTrue(AuraAudioEngine.computeChangedEqBandIndices(aiGains, aiGains.copyOf()).isEmpty())
+
+        // Natural -> AI Adaptive updates ONLY the 5 non-zero bands (62, 125, 1k, 2k, 4k Hz)
+        assertEquals(
+            listOf(
+                AuraDspTuning.BAND_64_HZ,
+                AuraDspTuning.BAND_125_HZ,
+                AuraDspTuning.BAND_1000_HZ,
+                AuraDspTuning.BAND_2000_HZ,
+                AuraDspTuning.BAND_4000_HZ
+            ),
+            AuraAudioEngine.computeChangedEqBandIndices(naturalGains, aiGains)
+        )
+
+        // Natural -> Sub-Bass 3D updates all 10 distinct bands
+        assertEquals((0..9).toList(), AuraAudioEngine.computeChangedEqBandIndices(naturalGains, subBass3dGains))
+
+        // Limiter diff skips redundant IPC when unchanged (e.g., 3D Spatial <-> AI Adaptive)
+        assertFalse(AuraAudioEngine.shouldUpdateLimiter(AuraDspTuning.DEFAULT_LIMITER, AuraDspTuning.DEFAULT_LIMITER))
+        assertFalse(AuraAudioEngine.shouldUpdateLimiter(AuraDspTuning.SUB_BASS_3D_LIMITER, AuraDspTuning.SUB_BASS_3D_LIMITER))
+        assertTrue(AuraAudioEngine.shouldUpdateLimiter(null, AuraDspTuning.LIMITER_OFF))
+        assertTrue(AuraAudioEngine.shouldUpdateLimiter(AuraDspTuning.LIMITER_OFF, AuraDspTuning.SUB_BASS_3D_LIMITER))
+        assertTrue(AuraAudioEngine.shouldUpdateLimiter(AuraDspTuning.DEFAULT_LIMITER, AuraDspTuning.SUB_BASS_3D_LIMITER))
     }
 
     @Test

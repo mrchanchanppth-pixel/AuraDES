@@ -150,6 +150,19 @@ object AuraDspTuning {
     )
 
     /**
+     * Disabled Limiter spec used by Natural mode for a pure uncolored reference signal path.
+     */
+    val LIMITER_OFF = LimiterSpec(
+        enabled = false,
+        linkGroup = 0,
+        attackTimeMs = 5.0f,
+        releaseTimeMs = 60.0f,
+        ratio = 1.0f,
+        thresholdDb = 0.0f,
+        postGainDb = 0.0f
+    )
+
+    /**
      * Brick-wall output limiter (-0.5 dB threshold, 10:1 ratio) keeping bass rich and distortion-free.
      */
     val DEFAULT_LIMITER = LimiterSpec(
@@ -178,28 +191,27 @@ object AuraDspTuning {
     )
 
     /**
-     * AirPods Pro 3 — "Warm, Deep & Smooth" fatigue-free audiophile 10-band curve for AI Adaptive.
-     * Indices: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
+     * Warm balanced clarity 10-band EQ curve for AI Adaptive.
+     * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val AI_ADAPTIVE_EQ_GAINS_DB = floatArrayOf(
-        7.0f, 7.5f, 0.5f, -3.5f, 0.0f, 0.0f, 2.0f, 2.5f, 0.5f, -0.5f
+        0.0f, 3.5f, 2.0f, 0.0f, 0.0f, 2.5f, 3.5f, 3.0f, 0.0f, 0.0f
     )
 
     /**
-     * Studio-calibrated Sub-Bass 3D 10-band EQ curve fusing 3D Spatial soundstage, AI Adaptive
-     * vocal clarity, anti-mud 250 Hz scoop, and deep chest-thump subwoofer punch.
+     * Deep chest-thump subwoofer + wide 3D stage 10-band EQ curve for Sub-Bass 3D.
      * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val SUB_BASS_3D_EQ_GAINS_DB = floatArrayOf(
-        7.5f, 6.5f, 2.5f, -2.5f, 0.0f, 1.0f, 2.5f, 3.5f, 4.5f, 4.0f
+        9.5f, 8.5f, 3.5f, -3.5f, -1.0f, 1.5f, 3.5f, 4.5f, 6.0f, 5.0f
     )
 
     /**
-     * AirPods Pro 3 Cinema / Movie Spatial Audio baseline 10-band curve for 3D Spatial mode.
-     * Deep cinema rumble + dialogue clarity lock on 2 kHz - 4 kHz.
+     * Distinct wide air & vocal presence 10-band EQ curve for 3D Spatial mode.
+     * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val SPATIAL_3D_BASE_EQ_GAINS_DB = floatArrayOf(
-        7.5f, 6.0f, 0.0f, -3.0f, 0.0f, 0.0f, 3.5f, 3.5f, 1.5f, 0.0f
+        2.0f, 2.5f, 0.0f, -2.0f, 0.0f, 0.0f, 3.0f, 4.5f, 6.0f, 5.5f
     )
 
     private data class CurveAnchor(val percent: Int, val gains: FloatArray)
@@ -247,7 +259,7 @@ object AuraDspTuning {
                 soundMode = SoundMode.AI_ADAPTIVE,
                 preEqGainsDb = AI_ADAPTIVE_EQ_GAINS_DB.copyOf(),
                 preEqEnabled = true,
-                mbcEnabled = true,
+                mbcEnabled = false,
                 mbcBands = DEFAULT_MBC_BANDS,
                 limiter = DEFAULT_LIMITER,
                 virtualizerStrength = AI_ADAPTIVE_VIRTUALIZER_STRENGTH
@@ -257,28 +269,21 @@ object AuraDspTuning {
                 soundMode = SoundMode.SUB_BASS_3D,
                 preEqGainsDb = SUB_BASS_3D_EQ_GAINS_DB.copyOf(),
                 preEqEnabled = true,
-                mbcEnabled = true,
+                mbcEnabled = false,
                 mbcBands = DEFAULT_MBC_BANDS,
                 limiter = SUB_BASS_3D_LIMITER,
                 virtualizerStrength = SPATIAL_CINEMA_VIRTUALIZER_STRENGTH
             )
 
-            SoundMode.SPATIAL_3D -> {
-                val eqGains = calculateSpatial3dEqGainsDb(
-                    subBassPercent = subBassPercent,
-                    vocalPercent = vocalPercent
-                )
-                val virtualizerStrength = calculateVirtualizerStrength(surroundPercent)
-                AuraDspProfile(
-                    soundMode = SoundMode.SPATIAL_3D,
-                    preEqGainsDb = eqGains,
-                    preEqEnabled = true,
-                    mbcEnabled = true,
-                    mbcBands = DEFAULT_MBC_BANDS,
-                    limiter = DEFAULT_LIMITER,
-                    virtualizerStrength = virtualizerStrength
-                )
-            }
+            SoundMode.SPATIAL_3D -> AuraDspProfile(
+                soundMode = SoundMode.SPATIAL_3D,
+                preEqGainsDb = SPATIAL_3D_BASE_EQ_GAINS_DB.copyOf(),
+                preEqEnabled = true,
+                mbcEnabled = false,
+                mbcBands = DEFAULT_MBC_BANDS,
+                limiter = DEFAULT_LIMITER,
+                virtualizerStrength = SPATIAL_CINEMA_VIRTUALIZER_STRENGTH
+            )
 
             SoundMode.NATURAL -> {
                 val eqGains = calculateManualEqGainsDb(
@@ -287,14 +292,13 @@ object AuraDspTuning {
                     vocalPercent = vocalPercent
                 )
                 val virtualizerStrength = calculateVirtualizerStrength(surroundPercent)
-                val hasEqColoration = eqGains.any { abs(it) > 0.25f }
                 AuraDspProfile(
                     soundMode = SoundMode.NATURAL,
                     preEqGainsDb = eqGains,
                     preEqEnabled = true,
-                    mbcEnabled = hasEqColoration,
+                    mbcEnabled = false,
                     mbcBands = DEFAULT_MBC_BANDS,
-                    limiter = DEFAULT_LIMITER,
+                    limiter = LIMITER_OFF,
                     virtualizerStrength = virtualizerStrength
                 )
             }
