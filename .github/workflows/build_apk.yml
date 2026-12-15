@@ -88,7 +88,7 @@ jobs:
         run: |
           set -o pipefail
           if ! ./gradlew testDebugUnitTest --console=plain 2>&1 | tee test_output.log; then
-            grep -E "^(e: |FAILURE:|> |.*FAILED|.*Exception|.*AssertionError)" test_output.log | head -n 25 | while IFS= read -r line; do
+            grep -E "^(e: |.*FAILED|.*AssertionError|.*Exception:|> Compilation error|> Task .* FAILED)" test_output.log | head -n 10 | while IFS= read -r line; do
               echo "::error::${line}"
             done
             exit 1
