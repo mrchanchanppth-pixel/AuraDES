@@ -246,7 +246,7 @@ fun BrowserScreen(
                 builtInZoomControls = true
                 displayZoomControls = false
                 setSupportZoom(true)
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBLE
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 javaScriptCanOpenWindowsAutomatically = false
                 setSupportMultipleWindows(false)
                 allowFileAccess = false

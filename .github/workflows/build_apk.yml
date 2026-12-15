@@ -132,9 +132,10 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "• Upgraded Real-Time AI Smart Audio DSP across Natural, 3D Spatial, AI Adaptive, and Sub-Bass 3D"
-            echo "• Added Smart Distance Auto-Switch Microphone for crystal-clear Discord and gaming voice calls"
-            echo "• Refined iOS frosted glassmorphism UI, 3D orbiting earbuds, and click-free audio performance"
+            echo "• Added minimalist iOS Frosted-Glass In-App Browser with Brave/uBlock-style ad-blocking, stealth scriptlets, Desktop Site mode, and background audio playback"
+            echo "• Fixed back-navigation loop when returning from Sound Controls to the Connected Device Overview screen"
+            echo "• Upgraded App Settings with Universal Bluetooth Devices, browser controls, and Battery Unrestricted Guard"
+            echo "• Preserved Real-Time AI Smart Audio DSP, Smart Distance Auto-Switch Mic, and OLED Frosted Glassmorphism UI"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
