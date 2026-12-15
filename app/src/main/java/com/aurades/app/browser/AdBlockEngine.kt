@@ -351,10 +351,10 @@ class AdBlockEngine private constructor(context: Context) {
                     .header("User-Agent", "AuraPodPro/1.0")
                     .build()
                 httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) continue
-                    val body = response.body ?: continue
+                    if (!response.isSuccessful) return@use
+                    val body = response.body ?: return@use
                     val contentLength = body.contentLength()
-                    if (contentLength > MAX_FILTER_BYTES) continue
+                    if (contentLength > MAX_FILTER_BYTES) return@use
                     val bytes = body.source().readByteArray()
                     if (bytes.size in 512..MAX_FILTER_BYTES) {
                         return bytes.toString(Charsets.UTF_8)

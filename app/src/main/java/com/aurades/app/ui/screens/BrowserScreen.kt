@@ -1035,7 +1035,7 @@ fun BrowserScreen(
                         .fillMaxWidth()
                         .padding(bottom = 72.dp)
                 ) {
-                    AndroidView(
+                    AndroidView<WebView>(
                         factory = {
                             (webView.parent as? ViewGroup)?.removeView(webView)
                             webView
