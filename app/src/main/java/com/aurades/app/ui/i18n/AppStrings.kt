@@ -67,6 +67,7 @@ data class AppStrings(
     val soundModeNatural: String,
     val soundModeSpatial: String,
     val soundModeAiAdaptive: String,
+    val soundModeSubBass3d: String,
     val soundAndTuningHeader: String,
     val subBassTitle: String,
     val subBassShortTitle: String,
@@ -255,6 +256,7 @@ data class AppStrings(
         SoundMode.NATURAL -> soundModeNatural
         SoundMode.SPATIAL_3D -> soundModeSpatial
         SoundMode.AI_ADAPTIVE -> soundModeAiAdaptive
+        SoundMode.SUB_BASS_3D -> soundModeSubBass3d
     }
 
     fun subBassPresetLabel(preset: SubBassPreset): String = when (preset) {
@@ -416,6 +418,7 @@ val EnglishStrings = AppStrings(
     soundModeNatural = "Natural",
     soundModeSpatial = "3D Spatial",
     soundModeAiAdaptive = "AI Adaptive",
+    soundModeSubBass3d = "Sub-Bass 3D",
     soundAndTuningHeader = "SOUND & TUNING",
     subBassTitle = "Sub-Bass (Chest Thump)",
     subBassShortTitle = "Sub-Bass",
@@ -473,7 +476,7 @@ val EnglishStrings = AppStrings(
     focusSoundNightBreeze = "Night Breeze",
     focusSoundNightBreezeDesc = "Gentle stereo wind drifting softly through night pines",
     focusSoundUploadedHeader = "MY UPLOADED SOUNDS",
-    focusSoundUploadButton = "+ Upload Custom Audio",
+    focusSoundUploadButton = "Add Audio File",
     focusSoundUploadHint = "Import MP3, WAV, M4A, OGG, or FLAC tracks for seamless looping",
     focusSoundPreviewHeader = "AMBIENT PREVIEW",
     focusSoundPlayingStatus = "Preview Playing • Offline",
@@ -642,6 +645,7 @@ val KhmerStrings = AppStrings(
     soundModeNatural = "ធម្មជាតិ",
     soundModeSpatial = "3D Spatial",
     soundModeAiAdaptive = "AI សម្រប",
+    soundModeSubBass3d = "Sub-Bass 3D",
     soundAndTuningHeader = "សំឡេង និងការលៃតម្រូវ",
     subBassTitle = "បាសជ្រៅ (Chest Thump)",
     subBassShortTitle = "បាសជ្រៅ",
@@ -699,7 +703,7 @@ val KhmerStrings = AppStrings(
     focusSoundNightBreeze = "ខ្យល់រាត្រី",
     focusSoundNightBreezeDesc = "សំឡេងខ្យល់បក់ល្វើយៗពេលយប់ ជួយឱ្យស្ងប់អារម្មណ៍",
     focusSoundUploadedHeader = "សំឡេងដែលបានបង្ហោះផ្ទាល់ខ្លួន",
-    focusSoundUploadButton = "+ បង្ហោះសំឡេងផ្ទាល់ខ្លួន",
+    focusSoundUploadButton = "បន្ថែមឯកសារសំឡេង",
     focusSoundUploadHint = "ជ្រើសរើសឯកសារ MP3, WAV, M4A, OGG ឬ FLAC ដើម្បីចាក់វិលជុំ",
     focusSoundPreviewHeader = "សាកល្បងសំឡេងផ្ទៃក្រោយ",
     focusSoundPlayingStatus = "កំពុងចាក់សាកល្បង • ក្រៅបណ្តាញ",

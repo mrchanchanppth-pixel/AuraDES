@@ -24,6 +24,7 @@ class AuraDspTuningTest {
         assertEquals(10, AuraDspTuning.EQ_CENTER_FREQUENCIES_HZ.size)
         assertEquals(10, AuraDspTuning.EQ_CUTOFF_FREQUENCIES_HZ.size)
         assertEquals(10, AuraDspTuning.AI_ADAPTIVE_EQ_GAINS_DB.size)
+        assertEquals(10, AuraDspTuning.SUB_BASS_3D_EQ_GAINS_DB.size)
 
         for (i in 1 until AuraDspTuning.EQ_CUTOFF_FREQUENCIES_HZ.size) {
             assertTrue(
@@ -181,6 +182,39 @@ class AuraDspTuningTest {
         val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(-0.5f)
         assertEquals(0f, leftDb, 0.01f)
         assertTrue(rightDb < -5.5f)
+    }
+
+    @Test
+    fun subBass3dMode_appliesStudio10BandEqCurveWideStageAndAntiDistortionLimiter() {
+        val profile = AuraDspTuning.resolveProfile(
+            soundMode = SoundMode.SUB_BASS_3D,
+            subBassPercent = 0,
+            surroundPercent = 0,
+            vocalPercent = 0
+        )
+
+        assertEquals(SoundMode.SUB_BASS_3D, profile.soundMode)
+        assertTrue(profile.preEqEnabled)
+        assertTrue(profile.mbcEnabled)
+        assertEquals(800, profile.virtualizerStrength)
+
+        // Exact 10-band studio Sub-Bass 3D EQ curve
+        val expectedGains = floatArrayOf(
+            7.5f, 6.5f, 2.5f, -2.5f, 0.0f, 1.0f, 2.5f, 3.5f, 4.5f, 4.0f
+        )
+        assertEquals(AuraDspTuning.EQ_BAND_COUNT, profile.preEqGainsDb.size)
+        for (i in expectedGains.indices) {
+            assertEquals("Band $i gain mismatch", expectedGains[i], profile.preEqGainsDb[i], 0.01f)
+        }
+
+        // Anti-distortion Limiter specifically calibrated for Sub-Bass 3D
+        val limiter = profile.limiter
+        assertTrue(limiter.enabled)
+        assertEquals(-3.0f, limiter.thresholdDb, 0.01f)
+        assertEquals(4.0f, limiter.ratio, 0.01f)
+        assertEquals(5.0f, limiter.attackTimeMs, 0.01f)
+        assertEquals(60.0f, limiter.releaseTimeMs, 0.01f)
+        assertEquals(0.0f, limiter.postGainDb, 0.01f)
     }
 
     @Test

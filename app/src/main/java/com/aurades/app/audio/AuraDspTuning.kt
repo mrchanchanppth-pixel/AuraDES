@@ -163,11 +163,35 @@ object AuraDspTuning {
     )
 
     /**
+     * Dedicated DynamicsProcessing Limiter for Sub-Bass 3D (-3.0 dB threshold, 4:1 ratio,
+     * 5 ms attack, 60 ms release, 0 dB postGain) so deep sub-bass hits hard without clipping
+     * or distorting the 13 mm dynamic driver.
+     */
+    val SUB_BASS_3D_LIMITER = LimiterSpec(
+        enabled = true,
+        linkGroup = 0,
+        attackTimeMs = 5.0f,
+        releaseTimeMs = 60.0f,
+        ratio = 4.0f,
+        thresholdDb = -3.0f,
+        postGainDb = 0.0f
+    )
+
+    /**
      * AirPods Pro 3 — "Warm, Deep & Smooth" fatigue-free audiophile 10-band curve for AI Adaptive.
      * Indices: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
      */
     val AI_ADAPTIVE_EQ_GAINS_DB = floatArrayOf(
         7.0f, 7.5f, 0.5f, -3.5f, 0.0f, 0.0f, 2.0f, 2.5f, 0.5f, -0.5f
+    )
+
+    /**
+     * Studio-calibrated Sub-Bass 3D 10-band EQ curve fusing 3D Spatial soundstage, AI Adaptive
+     * vocal clarity, anti-mud 250 Hz scoop, and deep chest-thump subwoofer punch.
+     * Indices: 31/32, 62/64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz.
+     */
+    val SUB_BASS_3D_EQ_GAINS_DB = floatArrayOf(
+        7.5f, 6.5f, 2.5f, -2.5f, 0.0f, 1.0f, 2.5f, 3.5f, 4.5f, 4.0f
     )
 
     /**
@@ -227,6 +251,16 @@ object AuraDspTuning {
                 mbcBands = DEFAULT_MBC_BANDS,
                 limiter = DEFAULT_LIMITER,
                 virtualizerStrength = AI_ADAPTIVE_VIRTUALIZER_STRENGTH
+            )
+
+            SoundMode.SUB_BASS_3D -> AuraDspProfile(
+                soundMode = SoundMode.SUB_BASS_3D,
+                preEqGainsDb = SUB_BASS_3D_EQ_GAINS_DB.copyOf(),
+                preEqEnabled = true,
+                mbcEnabled = true,
+                mbcBands = DEFAULT_MBC_BANDS,
+                limiter = SUB_BASS_3D_LIMITER,
+                virtualizerStrength = SPATIAL_CINEMA_VIRTUALIZER_STRENGTH
             )
 
             SoundMode.SPATIAL_3D -> {

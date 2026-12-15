@@ -247,7 +247,7 @@ fun IosSettingsRow(
 ) {
     val palette = LocalAuraPalette.current
     val contentAlpha by animateFloatAsState(
-        targetValue = if (enabled) 1f else 0.45f,
+        targetValue = if (enabled) 1f else 0.55f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "settingsRowAlpha"
     )
@@ -422,7 +422,7 @@ fun IosCheckmarkOptionRow(
 }
 
 /**
- * Spring-animated 3-tab Apple iOS sliding segmented control with Khmer-safe vertical height.
+ * Spring-animated Apple iOS sliding segmented control with equal-width tabs and Khmer-safe height.
  */
 @Composable
 fun IosSlidingSegmentedControl(
@@ -507,13 +507,13 @@ fun IosSlidingSegmentedControl(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { onOptionSelected(index) }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = if (count >= 4) 2.dp else 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 13.sp,
+                            fontSize = if (count >= 4) 11.5.sp else 13.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                         ),
                         color = textColor,

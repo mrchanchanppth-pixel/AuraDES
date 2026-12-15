@@ -12,54 +12,84 @@ import org.junit.Test
 class SoundModeLogicTest {
 
     @Test
-    fun selectingAiAdaptive_enablesAiAutoTuneAndLocksManualSoundRows() {
-        val manualState = SoundModeReducer.selectSoundMode(AuraPodUiState(), SoundMode.NATURAL)
-        assertFalse(manualState.aiAutoTune)
-        assertFalse(manualState.isManualSoundLocked)
-
-        val aiState = SoundModeReducer.selectSoundMode(manualState, SoundMode.AI_ADAPTIVE)
-        assertEquals(SoundMode.AI_ADAPTIVE, aiState.soundMode)
-        assertTrue(aiState.aiAutoTune)
-        assertTrue(aiState.isManualSoundLocked)
-
-        // Manual slider changes must be ignored while locked in AI Adaptive mode
-        val attemptManualEdit = SoundModeReducer.updateManualSubBass(aiState, 12)
-        assertEquals(aiState.subBass, attemptManualEdit.subBass)
+    fun soundModeEntries_exposeAllFourTabsInOrderAndRoundTripIds() {
+        assertEquals(
+            listOf(
+                SoundMode.NATURAL,
+                SoundMode.SPATIAL_3D,
+                SoundMode.AI_ADAPTIVE,
+                SoundMode.SUB_BASS_3D
+            ),
+            SoundMode.entries
+        )
+        SoundMode.entries.forEach { mode ->
+            assertEquals(mode, SoundMode.fromId(mode.id))
+        }
+        assertEquals(SoundMode.SUB_BASS_3D, SoundMode.fromId("sub_bass_3d"))
     }
 
     @Test
-    fun selectingNaturalOrSpatial_turnsOffAiAutoTuneAndUnlocksManualControl() {
-        val aiState = AuraPodUiState(soundMode = SoundMode.AI_ADAPTIVE, aiAutoTune = true)
-
-        val naturalState = SoundModeReducer.selectSoundMode(aiState, SoundMode.NATURAL)
-        assertEquals(SoundMode.NATURAL, naturalState.soundMode)
+    fun naturalMode_isUnlockedWhileSpatialAiAdaptiveAndSubBass3dLockManualRows() {
+        val naturalState = SoundModeReducer.selectSoundMode(AuraPodUiState(), SoundMode.NATURAL)
         assertFalse(naturalState.aiAutoTune)
         assertFalse(naturalState.isManualSoundLocked)
 
-        val spatialState = SoundModeReducer.selectSoundMode(aiState, SoundMode.SPATIAL_3D)
+        // Manual edits succeed in Natural mode
+        val editedNatural = SoundModeReducer.updateManualSubBass(naturalState, 42)
+        assertEquals(42, editedNatural.subBass)
+        assertEquals(42, editedNatural.naturalSubBass)
+
+        // 3D Spatial locks tuning rows to studio-calibrated presets
+        val spatialState = SoundModeReducer.selectSoundMode(editedNatural, SoundMode.SPATIAL_3D)
         assertEquals(SoundMode.SPATIAL_3D, spatialState.soundMode)
         assertFalse(spatialState.aiAutoTune)
-        assertFalse(spatialState.isManualSoundLocked)
+        assertTrue(spatialState.isManualSoundLocked)
+        assertEquals(SoundModeReducer.SPATIAL_SUB_BASS, spatialState.subBass)
+        assertEquals(SoundModeReducer.SPATIAL_SURROUND, spatialState.surroundWidth)
+        assertEquals(SoundModeReducer.SPATIAL_VOCAL, spatialState.vocalClarity)
+        assertEquals(spatialState.subBass, SoundModeReducer.updateManualSubBass(spatialState, 10).subBass)
+
+        // AI Adaptive locks tuning rows and activates aiAutoTune
+        val aiState = SoundModeReducer.selectSoundMode(spatialState, SoundMode.AI_ADAPTIVE)
+        assertEquals(SoundMode.AI_ADAPTIVE, aiState.soundMode)
+        assertTrue(aiState.aiAutoTune)
+        assertTrue(aiState.isManualSoundLocked)
+        assertEquals(aiState.subBass, SoundModeReducer.updateManualSubBass(aiState, 12).subBass)
+
+        // Sub-Bass 3D locks tuning rows to studio-calibrated presets
+        val subBass3dState = SoundModeReducer.selectSoundMode(aiState, SoundMode.SUB_BASS_3D)
+        assertEquals(SoundMode.SUB_BASS_3D, subBass3dState.soundMode)
+        assertFalse(subBass3dState.aiAutoTune)
+        assertTrue(subBass3dState.isManualSoundLocked)
+        assertEquals(SoundModeReducer.SUB_BASS_3D_SUB_BASS, subBass3dState.subBass)
+        assertEquals(SoundModeReducer.SUB_BASS_3D_SURROUND, subBass3dState.surroundWidth)
+        assertEquals(SoundModeReducer.SUB_BASS_3D_VOCAL, subBass3dState.vocalClarity)
+        assertEquals(subBass3dState.subBass, SoundModeReducer.updateManualSubBass(subBass3dState, 15).subBass)
+        assertEquals(subBass3dState.surroundWidth, SoundModeReducer.updateManualSurround(subBass3dState, 15).surroundWidth)
+        assertEquals(subBass3dState.vocalClarity, SoundModeReducer.updateManualVocal(subBass3dState, 15).vocalClarity)
     }
 
     @Test
-    fun manualCustomTuning_isPreservedPerModeAcrossAiRoundTrips() {
-        var state = SoundModeReducer.selectSoundMode(AuraPodUiState(), SoundMode.SPATIAL_3D)
+    fun naturalCustomTuning_isPreservedAcrossAllLockedStudioModesAndAiRoundTrips() {
+        var state = SoundModeReducer.selectSoundMode(AuraPodUiState(), SoundMode.NATURAL)
         state = SoundModeReducer.updateManualSubBass(state, 74)
-        state = SoundModeReducer.updateManualSurround(state, 92)
-        state = SoundModeReducer.updateManualVocal(state, 68)
+        state = SoundModeReducer.updateManualSurround(state, 58)
+        state = SoundModeReducer.updateManualVocal(state, 66)
 
-        // Switch to AI Adaptive and cycle genre
+        // Visit all three locked studio modes
+        state = SoundModeReducer.selectSoundMode(state, SoundMode.SPATIAL_3D)
+        state = SoundModeReducer.selectSoundMode(state, SoundMode.SUB_BASS_3D)
         state = SoundModeReducer.selectSoundMode(state, SoundMode.AI_ADAPTIVE)
         state = SoundModeReducer.applyAiGenre(state, AiGenreProfile.VOCAL_JIMEE)
         assertEquals(AiGenreProfile.VOCAL_JIMEE.subBass, state.subBass)
 
-        // Toggle AI Auto-Tune OFF -> returns cleanly to 3D Spatial with user's exact tuning restored
+        // Returning to Natural restores exact user manual tuning
         state = SoundModeReducer.setAiAutoTune(state, enabled = false)
-        assertEquals(SoundMode.SPATIAL_3D, state.soundMode)
+        assertEquals(SoundMode.NATURAL, state.soundMode)
         assertFalse(state.aiAutoTune)
+        assertFalse(state.isManualSoundLocked)
         assertEquals(74, state.subBass)
-        assertEquals(92, state.surroundWidth)
-        assertEquals(68, state.vocalClarity)
+        assertEquals(58, state.surroundWidth)
+        assertEquals(66, state.vocalClarity)
     }
 }

@@ -80,6 +80,10 @@ class AppModelsAndStringsTest {
             assertTrue(en.soundModeLabel(mode).isNotBlank())
             assertTrue(km.soundModeLabel(mode).isNotBlank())
         }
+        assertEquals("Sub-Bass 3D", en.soundModeLabel(SoundMode.SUB_BASS_3D))
+        assertEquals("Add Audio File", en.focusSoundUploadButton)
+        assertFalse("Duplicate '+' must not appear in Add Audio File label", en.focusSoundUploadButton.contains("+"))
+        assertFalse("Duplicate '+' must not appear in Khmer upload label", km.focusSoundUploadButton.contains("+"))
         SubBassPreset.entries.forEach { preset ->
             assertEquals(preset, SubBassPreset.fromPercent(preset.targetPercent))
             assertTrue(en.subBassPresetLabel(preset).isNotBlank())

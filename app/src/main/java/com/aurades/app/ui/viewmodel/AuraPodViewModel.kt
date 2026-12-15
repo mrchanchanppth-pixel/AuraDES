@@ -200,17 +200,20 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
             val initialSubBass = when (prefs.soundMode) {
                 SoundMode.AI_ADAPTIVE -> initialGenre.subBass
                 SoundMode.NATURAL -> prefs.naturalSubBass
-                SoundMode.SPATIAL_3D -> prefs.spatialSubBass
+                SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_SUB_BASS
+                SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_SUB_BASS
             }
             val initialSurround = when (prefs.soundMode) {
                 SoundMode.AI_ADAPTIVE -> initialGenre.surroundWidth
                 SoundMode.NATURAL -> prefs.naturalSurroundWidth
-                SoundMode.SPATIAL_3D -> prefs.spatialSurroundWidth
+                SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_SURROUND
+                SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_SURROUND
             }
             val initialVocal = when (prefs.soundMode) {
                 SoundMode.AI_ADAPTIVE -> initialGenre.vocalClarity
                 SoundMode.NATURAL -> prefs.naturalVocalClarity
-                SoundMode.SPATIAL_3D -> prefs.spatialVocalClarity
+                SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_VOCAL
+                SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_VOCAL
             }
 
             val btSnap = bluetoothMonitor.state.value

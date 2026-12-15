@@ -9,6 +9,7 @@ import com.aurades.app.audio.SafeVolumeController
 import com.aurades.app.bluetooth.BluetoothDeviceMonitor
 import com.aurades.app.data.PreferencesRepository
 import com.aurades.app.data.SoundMode
+import com.aurades.app.data.SoundModeReducer
 import com.aurades.app.data.UtilityHelpers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,18 +38,21 @@ class BootReceiver : BroadcastReceiver() {
 
                 val effectiveSubBass = when (prefs.soundMode) {
                     SoundMode.NATURAL -> prefs.naturalSubBass
-                    SoundMode.SPATIAL_3D -> prefs.spatialSubBass
+                    SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_SUB_BASS
                     SoundMode.AI_ADAPTIVE -> prefs.subBass
+                    SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_SUB_BASS
                 }
                 val effectiveSurround = when (prefs.soundMode) {
                     SoundMode.NATURAL -> prefs.naturalSurroundWidth
-                    SoundMode.SPATIAL_3D -> prefs.spatialSurroundWidth
+                    SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_SURROUND
                     SoundMode.AI_ADAPTIVE -> prefs.surroundWidth
+                    SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_SURROUND
                 }
                 val effectiveVocal = when (prefs.soundMode) {
                     SoundMode.NATURAL -> prefs.naturalVocalClarity
-                    SoundMode.SPATIAL_3D -> prefs.spatialVocalClarity
+                    SoundMode.SPATIAL_3D -> SoundModeReducer.SPATIAL_VOCAL
                     SoundMode.AI_ADAPTIVE -> prefs.vocalClarity
+                    SoundMode.SUB_BASS_3D -> SoundModeReducer.SUB_BASS_3D_VOCAL
                 }
 
                 val engine = AuraAudioEngine.getInstance()

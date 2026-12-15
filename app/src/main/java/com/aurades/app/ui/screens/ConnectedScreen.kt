@@ -169,7 +169,7 @@ fun ConnectedScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Strictly Mutually Exclusive 3-Tab Sound Mode Selector (AI Adaptive runs silently)
+            // Strictly Mutually Exclusive 4-Tab Sound Mode Selector (studio modes lock manual rows silently)
             Column(modifier = Modifier.fillMaxWidth()) {
                 IosSectionHeader(text = strings.soundModeHeader)
 

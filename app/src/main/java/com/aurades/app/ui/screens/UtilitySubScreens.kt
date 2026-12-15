@@ -560,7 +560,6 @@ fun FocusSoundsScreen(
 
             IosSettingsRow(
                 title = strings.focusSoundUploadButton,
-                subtitle = if (uiState.customFocusTracks.isEmpty()) strings.focusSoundUploadHint else null,
                 titleColor = palette.accent,
                 leadingIcon = {
                     Icon(

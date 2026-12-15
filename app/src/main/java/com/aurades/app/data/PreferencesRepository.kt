@@ -70,8 +70,8 @@ class PreferencesRepository(private val context: Context) {
         .map { prefs ->
             val mode = SoundMode.fromId(prefs[Keys.SOUND_MODE])
             val storedLastManual = SoundMode.fromId(prefs[Keys.LAST_MANUAL_MODE])
-            val safeLastManual = if (storedLastManual == SoundMode.AI_ADAPTIVE) {
-                SoundMode.SPATIAL_3D
+            val safeLastManual = if (storedLastManual != SoundMode.NATURAL) {
+                SoundMode.NATURAL
             } else {
                 storedLastManual
             }
@@ -189,8 +189,8 @@ class PreferencesRepository(private val context: Context) {
     ) {
         context.auraPodDataStore.edit { prefs ->
             prefs[Keys.SOUND_MODE] = soundMode.id
-            prefs[Keys.LAST_MANUAL_MODE] = if (lastManualSoundMode == SoundMode.AI_ADAPTIVE) {
-                SoundMode.SPATIAL_3D.id
+            prefs[Keys.LAST_MANUAL_MODE] = if (lastManualSoundMode != SoundMode.NATURAL) {
+                SoundMode.NATURAL.id
             } else {
                 lastManualSoundMode.id
             }
