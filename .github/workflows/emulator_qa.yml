@@ -288,13 +288,16 @@ jobs:
           mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
           exec > >(tee -a "${OUT_DIR}/qa_runner.log") 2>&1
 
-          echo "=== Unlocking device & verifying display geometry (${PROFILE}) ==="
+          echo "=== Unlocking device, suppressing OS ANR dialogs & verifying display geometry (${PROFILE}) ==="
           adb wait-for-device
-          adb shell input keyevent 82 || true
-          adb shell wm dismiss-keyguard || true
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell settings put secure anr_show_background 0 || true
           adb shell settings put global stay_on_while_plugged_in 3 || true
           adb shell settings put system screen_off_timeout 600000 || true
           adb shell settings put secure immersive_mode_confirmations confirmed || true
+          adb shell input keyevent 82 || true
+          adb shell wm dismiss-keyguard || true
+          adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
 
           CURRENT_WM_SIZE="$(adb shell wm size | tr -d '\r')"
           CURRENT_WM_DENSITY="$(adb shell wm density | tr -d '\r')"
@@ -343,7 +346,7 @@ jobs:
           echo "=== Running AuraPodFullQaTest on ${PROFILE} ==="
           set +e
           set -o pipefail
-          ./gradlew connectedDebugAndroidTest \
+          timeout 240 ./gradlew connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
             --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_qa.log"
           TEST_EXIT_CODE=$?
@@ -392,7 +395,7 @@ jobs:
             sleep 2
             set +e
             set -o pipefail
-            ./gradlew connectedDebugAndroidTest \
+            timeout 120 ./gradlew connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.FhdPlusSanityQaTest \
               --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_fhd_sanity.log"
             FHD_EXIT_CODE=$?
@@ -445,7 +448,8 @@ jobs:
           LCD_DENSITY: ${{ matrix.density }}
           RECORD_SIZE: ${{ matrix.record_size }}
         with:
-          api-level: 35
+          # API 34 (google_apis, x86_64) fallback avoids API 35 headless software-GPU Pixel Launcher ANR storms
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6

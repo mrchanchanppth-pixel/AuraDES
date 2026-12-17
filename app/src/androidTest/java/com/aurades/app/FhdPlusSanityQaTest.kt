@@ -1,11 +1,12 @@
 package com.aurades.app
 
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.aurades.app.qa.QaTestHooks
 import org.junit.After
@@ -27,7 +28,6 @@ class FhdPlusSanityQaTest {
 
     private lateinit var device: UiDevice
     private lateinit var targetContext: Context
-    private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before
     fun setUp() {
@@ -40,6 +40,7 @@ class FhdPlusSanityQaTest {
             instrumentation = instrumentation,
             packageName = targetContext.packageName
         )
+        QaScreenshotHelper.dismissSystemDialogsIfAny(device)
         QaTestHooks.suppressAutoOtaCheck = true
         QaTestHooks.setMockConnected(
             deviceName = "Monster Aura Fit D02",
@@ -50,12 +51,12 @@ class FhdPlusSanityQaTest {
 
     @After
     fun tearDown() {
+        QaTestHooks.clearOverrides()
         try {
-            scenario?.close()
+            device.pressHome()
         } catch (_: Throwable) {
             // Ignore
         }
-        QaTestHooks.clearOverrides()
     }
 
     @Test
@@ -66,14 +67,18 @@ class FhdPlusSanityQaTest {
                 "(densityDpi=${targetContext.resources.displayMetrics.densityDpi})"
         )
 
-        scenario = ActivityScenario.launch(MainActivity::class.java)
-        val deadline = SystemClock.uptimeMillis() + 18_000L
+        val intent = Intent(targetContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        targetContext.startActivity(intent)
+
+        val deadline = SystemClock.uptimeMillis() + 20_000L
         while (SystemClock.uptimeMillis() < deadline) {
             QaScreenshotHelper.dismissSystemDialogsIfAny(device)
-            if (device.findObject(androidx.test.uiautomator.By.text("Open Sound Controls")) != null) {
+            if (device.findObject(By.text("Open Sound Controls")) != null) {
                 break
             }
-            device.findObject(androidx.test.uiautomator.By.text("Continue to AuraPod"))?.let { btn ->
+            device.findObject(By.text("Continue to AuraPod"))?.let { btn ->
                 btn.click()
                 SystemClock.sleep(800L)
             }

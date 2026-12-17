@@ -1,11 +1,12 @@
 package com.aurades.app
 
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.aurades.app.audio.AuraAudioEngine
 import com.aurades.app.audio.YamnetSceneMapper
@@ -45,7 +46,6 @@ class AuraPodFullQaTest {
 
     private lateinit var device: UiDevice
     private lateinit var targetContext: Context
-    private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before
     fun setUp() {
@@ -67,6 +67,7 @@ class AuraPodFullQaTest {
             packageName = targetContext.packageName
         )
         QaScreenshotHelper.clearPreviousScreenshots(targetContext)
+        QaScreenshotHelper.dismissSystemDialogsIfAny(device)
 
         // Start cleanly disconnected and prevent background GitHub OTA check from interrupting QA video
         QaTestHooks.suppressAutoOtaCheck = true
@@ -75,17 +76,24 @@ class AuraPodFullQaTest {
 
     @After
     fun tearDown() {
+        QaTestHooks.clearOverrides()
         try {
             device.setOrientationNatural()
         } catch (_: Throwable) {
             // Ignore
         }
         try {
-            scenario?.close()
+            device.pressHome()
         } catch (_: Throwable) {
             // Ignore
         }
-        QaTestHooks.clearOverrides()
+    }
+
+    private fun launchMainActivityFresh() {
+        val intent = Intent(targetContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        targetContext.startActivity(intent)
     }
 
     @Test
@@ -96,20 +104,21 @@ class AuraPodFullQaTest {
                 "(densityDpi=${targetContext.resources.displayMetrics.densityDpi})"
         )
 
-        // 0. Cold Launch -> Splash (~1.05s) -> Strict Permission Gate (if first run) -> Disconnected Home
-        scenario = ActivityScenario.launch(MainActivity::class.java)
+        // 0. Cold Launch (direct Intent avoids Espresso waitForIdleSync deadlocks on 60fps 3D animations)
+        launchMainActivityFresh()
 
         // Deterministically wait for splash cross-fade to settle on either OnboardingScreen or ScanningScreen
-        val launchDeadline = SystemClock.uptimeMillis() + 22_000L
+        val launchDeadline = SystemClock.uptimeMillis() + 25_000L
         var handledOnboarding = false
+        var relaunchedOnce = false
         while (SystemClock.uptimeMillis() < launchDeadline) {
             QaScreenshotHelper.dismissSystemDialogsIfAny(device)
 
-            if (device.findObject(androidx.test.uiautomator.By.text("No Headphones Connected")) != null) {
+            if (device.findObject(By.text("No Headphones Connected")) != null) {
                 break
             }
 
-            val continueBtn = device.findObject(androidx.test.uiautomator.By.text("Continue to AuraPod"))
+            val continueBtn = device.findObject(By.text("Continue to AuraPod"))
             if (continueBtn != null) {
                 QaScreenshotHelper.assertBoundsInsideScreen(device, continueBtn, "Continue to AuraPod")
                 if (!handledOnboarding) {
@@ -123,15 +132,24 @@ class AuraPodFullQaTest {
             }
 
             // If OS permission/battery grant hadn't propagated yet when Activity created, refresh grants cleanly
-            if (device.findObject(androidx.test.uiautomator.By.text("Allow & Enable")) != null) {
-                Log.w(TAG, "Onboarding showed 'Allow & Enable' — re-applying shell OS grants and waiting...")
+            if (device.findObject(By.text("Allow & Enable")) != null) {
+                Log.w(TAG, "Onboarding showed 'Allow & Enable' — re-applying shell OS grants and relaunching...")
                 QaScreenshotHelper.prepareEmulatorPermissionsAndBattery(
                     instrumentation = InstrumentationRegistry.getInstrumentation(),
                     packageName = targetContext.packageName
                 )
-                scenario?.recreate()
+                launchMainActivityFresh()
                 SystemClock.sleep(1_400L)
                 continue
+            }
+
+            // If launcher stole focus during boot, bring MainActivity back to foreground cleanly
+            if (!relaunchedOnce && device.currentPackageName != targetContext.packageName &&
+                SystemClock.uptimeMillis() > launchDeadline - 18_000L
+            ) {
+                relaunchedOnce = true
+                Log.w(TAG, "Foreground package was ${device.currentPackageName}; relaunching MainActivity...")
+                launchMainActivityFresh()
             }
 
             SystemClock.sleep(250L)

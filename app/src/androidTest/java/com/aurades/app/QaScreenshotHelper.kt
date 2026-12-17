@@ -338,6 +338,26 @@ object QaScreenshotHelper {
     }
 
     fun dismissSystemDialogsIfAny(device: UiDevice) {
+        // Dismiss Android system ANR / crash popups (e.g. "Pixel Launcher isn't responding")
+        try {
+            val aerrClose = device.findObject(By.res("android:id/aerr_close"))
+            if (aerrClose != null) {
+                Log.w(TAG, "Dismissing system ANR dialog via aerr_close")
+                aerrClose.click()
+                SystemClock.sleep(350L)
+            } else if (device.findObject(By.textContains("isn't responding")) != null) {
+                val closeApp = device.findObject(By.text("Close app"))
+                    ?: device.findObject(By.text("Wait"))
+                if (closeApp != null) {
+                    Log.w(TAG, "Dismissing system ANR dialog button: ${closeApp.text}")
+                    closeApp.click()
+                    SystemClock.sleep(350L)
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore transient UI tree updates
+        }
+
         val allowButtons = listOf("While using the app", "Allow", "ALLOW")
         for (label in allowButtons) {
             val btn = device.findObject(By.text(label))
