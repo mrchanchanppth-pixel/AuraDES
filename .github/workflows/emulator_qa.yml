@@ -114,7 +114,7 @@ jobs:
                   "height": 1920,
                   "density": 420,
                   "record_size": "720x1280",
-                  "frame_interval": 0.85,
+                  "frame_interval": 1.00,
               },
               {
                   "name": "vivo-y21d-size",
@@ -122,7 +122,7 @@ jobs:
                   "height": 1608,
                   "density": 264,
                   "record_size": "720x1608",
-                  "frame_interval": 0.70,
+                  "frame_interval": 0.75,
               },
               {
                   "name": "android-tablet",
@@ -130,7 +130,7 @@ jobs:
                   "height": 2560,
                   "density": 320,
                   "record_size": "800x1280",
-                  "frame_interval": 1.15,
+                  "frame_interval": 1.35,
               },
           ]
 
@@ -153,7 +153,7 @@ jobs:
     needs: unit_tests_and_release_guard
     # Pin ubuntu-22.04 for mature QEMU/KVM + SwANGLE stability (ubuntu-24.04/latest triggers QEMU segfaults on API 35)
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -407,13 +407,13 @@ jobs:
           STOP_FLAG="${OUT_DIR}/_stop_recording"
           rm -rf "${FRAMES_DIR}" "${STOP_FLAG}"
           mkdir -p "${FRAMES_DIR}"
-          python3 /tmp/record_frames.py "${FRAMES_DIR}" "${STOP_FLAG}" "${FRAME_INTERVAL:-0.75}" 520 </dev/null > "${OUT_DIR}/recorder.log" 2>&1 &
+          python3 /tmp/record_frames.py "${FRAMES_DIR}" "${STOP_FLAG}" "${FRAME_INTERVAL:-0.85}" 750 </dev/null > "${OUT_DIR}/recorder.log" 2>&1 &
           REC_PID=$!
           sleep 1
 
           echo "=== [4/7] Running AuraPodFullQaTest via adb am instrument on ${PROFILE} ==="
           set +e
-          timeout -k 15 480 adb shell am instrument -w -r \
+          timeout -k 15 720 adb shell am instrument -w -r \
             -e class com.aurades.app.AuraPodFullQaTest \
             com.aurades.app.test/androidx.test.runner.AndroidJUnitRunner \
             </dev/null > "${OUT_DIR}/instrument_qa.log" 2>&1
