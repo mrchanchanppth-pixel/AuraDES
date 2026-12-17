@@ -215,6 +215,9 @@ jobs:
             done
             exit 1
           fi
+          # Release all Gradle JVM RAM before booting QEMU so the host OOM killer never touches emulator-5554
+          ./gradlew --stop || true
+          free -h || true
 
       - name: Prepare bash AVD display & QA execution scripts (${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
         env:
@@ -311,24 +314,29 @@ jobs:
           timeout -k 5 15 adb shell wm density || true
           echo "::notice::[${PROFILE}] Emulator booted & display verified"
 
-          echo "=== [2/7] Installing debug + androidTest APKs & granting OS permissions ==="
-          timeout -k 10 120 ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain </dev/null > "${OUT_DIR}/install.log" 2>&1
+          echo "=== [2/7] Installing pre-built debug + androidTest APKs via adb (zero Gradle RAM overhead) ==="
+          free -h || true
+          timeout -k 5 60 adb install -r -t -g app/build/outputs/apk/debug/app-debug.apk > "${OUT_DIR}/install.log" 2>&1
           INSTALL_EXIT=$?
-          tail -n 20 "${OUT_DIR}/install.log" || true
+          if [ "${INSTALL_EXIT}" -eq 0 ]; then
+            timeout -k 5 60 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >> "${OUT_DIR}/install.log" 2>&1
+            INSTALL_EXIT=$?
+          fi
+          cat "${OUT_DIR}/install.log" || true
           if [ "${INSTALL_EXIT}" -ne 0 ]; then
-            echo "::error::[${PROFILE}] installDebug/installDebugAndroidTest failed (exit=${INSTALL_EXIT})"
+            echo "::error::[${PROFILE}] adb install failed (exit=${INSTALL_EXIT})"
             exit "${INSTALL_EXIT}"
           fi
-          adb shell pm grant com.aurades.app android.permission.BLUETOOTH_CONNECT || true
-          adb shell pm grant com.aurades.app android.permission.BLUETOOTH_SCAN || true
-          adb shell pm grant com.aurades.app android.permission.POST_NOTIFICATIONS || true
-          adb shell pm grant com.aurades.app android.permission.RECORD_AUDIO || true
-          adb shell dumpsys deviceidle whitelist +com.aurades.app || true
-          adb shell appops set com.aurades.app RUN_IN_BACKGROUND allow || true
+          timeout -k 5 15 adb shell pm grant com.aurades.app android.permission.BLUETOOTH_CONNECT || true
+          timeout -k 5 15 adb shell pm grant com.aurades.app android.permission.BLUETOOTH_SCAN || true
+          timeout -k 5 15 adb shell pm grant com.aurades.app android.permission.POST_NOTIFICATIONS || true
+          timeout -k 5 15 adb shell pm grant com.aurades.app android.permission.RECORD_AUDIO || true
+          timeout -k 5 15 adb shell dumpsys deviceidle whitelist +com.aurades.app || true
+          timeout -k 5 15 adb shell appops set com.aurades.app RUN_IN_BACKGROUND allow || true
 
           REMOTE_MP4="/sdcard/aurapod_qa_${PROFILE}.mp4"
-          adb shell rm -f "${REMOTE_MP4}" || true
-          adb logcat -c || true
+          timeout -k 5 15 adb shell rm -f "${REMOTE_MP4}" || true
+          timeout -k 5 15 adb logcat -c || true
 
           echo "=== [3/7] Starting background MP4 screen recording (${RECORD_SIZE}, 2Mbps, max 180s) & live QA log stream ==="
           adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
@@ -345,18 +353,26 @@ jobs:
             sleep 2
           fi
 
-          echo "=== [4/7] Running AuraPodFullQaTest on ${PROFILE} ==="
+          echo "=== [4/7] Running AuraPodFullQaTest via adb am instrument on ${PROFILE} ==="
           set +e
-          timeout -k 10 210 ./gradlew connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
-            --no-daemon --console=plain </dev/null > "${OUT_DIR}/gradle_qa.log" 2>&1
-          TEST_EXIT_CODE=$?
+          timeout -k 10 180 adb shell am instrument -w -r \
+            -e class com.aurades.app.AuraPodFullQaTest \
+            com.aurades.app.test/androidx.test.runner.AndroidJUnitRunner \
+            </dev/null > "${OUT_DIR}/instrument_qa.log" 2>&1
+          INSTR_CMD_EXIT=$?
           set -e
           kill "${LOGCAT_PID}" 2>/dev/null || true
           wait "${LOGCAT_PID}" 2>/dev/null || true
-          tail -n 40 "${OUT_DIR}/gradle_qa.log" || true
+
+          cat "${OUT_DIR}/instrument_qa.log" || true
           echo "=== Live AuraPodQA Milestones (${PROFILE}) ==="
-          tail -n 40 "${OUT_DIR}/qa_live.log" || true
+          tail -n 45 "${OUT_DIR}/qa_live.log" || true
+
+          if [ "${INSTR_CMD_EXIT}" -eq 0 ] && grep -q "OK (1 test)" "${OUT_DIR}/instrument_qa.log" && ! grep -q "FAILURES!!!" "${OUT_DIR}/instrument_qa.log"; then
+            TEST_EXIT_CODE=0
+          else
+            TEST_EXIT_CODE=1
+          fi
 
           echo "=== [5/7] Stopping MP4 recording cleanly with SIGINT ==="
           timeout -k 5 15 adb shell "pkill -2 screenrecord 2>/dev/null || killall -2 screenrecord 2>/dev/null || true" || true
@@ -389,54 +405,75 @@ jobs:
           echo "::notice::[${PROFILE}] ${MP4_SUMMARY} | PNGs=${PNG_COUNT} | test_exit=${TEST_EXIT_CODE}"
 
           FHD_EXIT_CODE=0
-          if [ "${PROFILE}" = "vivo-y21d-size" ]; then
+          if [ "${PROFILE}" = "vivo-y21d-size" ] && [ "${TEST_EXIT_CODE}" -eq 0 ]; then
             echo "=== Post-video sanity check: 1080x2400 @ 420 dpi (keeping primary 720x1608 video spotless) ==="
             reset_wm_display() {
-              adb shell wm size reset || true
-              adb shell wm density reset || true
+              timeout -k 5 15 adb shell wm size reset || true
+              timeout -k 5 15 adb shell wm density reset || true
             }
             trap reset_wm_display EXIT
-            adb shell wm size 1080x2400 || true
-            adb shell wm density 420 || true
+            timeout -k 5 15 adb shell wm size 1080x2400 || true
+            timeout -k 5 15 adb shell wm density 420 || true
             sleep 2
             set +e
-            timeout -k 10 120 ./gradlew connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.FhdPlusSanityQaTest \
-              --no-daemon --console=plain </dev/null > "${OUT_DIR}/gradle_fhd_sanity.log" 2>&1
-            FHD_EXIT_CODE=$?
+            timeout -k 10 90 adb shell am instrument -w -r \
+              -e class com.aurades.app.FhdPlusSanityQaTest \
+              com.aurades.app.test/androidx.test.runner.AndroidJUnitRunner \
+              </dev/null > "${OUT_DIR}/instrument_fhd_sanity.log" 2>&1
+            FHD_CMD_EXIT=$?
             set -e
-            tail -n 30 "${OUT_DIR}/gradle_fhd_sanity.log" || true
-            if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
-              grep -E "(AssertionError|Exception|FAILED|Expected UI text|Element ')" "${OUT_DIR}/gradle_fhd_sanity.log" | head -n 15 | while IFS= read -r line; do
+            cat "${OUT_DIR}/instrument_fhd_sanity.log" || true
+            if [ "${FHD_CMD_EXIT}" -eq 0 ] && grep -q "OK (1 test)" "${OUT_DIR}/instrument_fhd_sanity.log" && ! grep -q "FAILURES!!!" "${OUT_DIR}/instrument_fhd_sanity.log"; then
+              FHD_EXIT_CODE=0
+            else
+              FHD_EXIT_CODE=1
+              grep -E "(AssertionError|Exception|FAILURES|Expected UI text|Element '|INSTRUMENTATION_STATUS: stack=)" "${OUT_DIR}/instrument_fhd_sanity.log" | head -n 12 | while IFS= read -r line; do
                 echo "::error::[${PROFILE} FHD+] ${line}"
               done
             fi
-            adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
-            adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
+            timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
+            timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
             reset_wm_display
             trap - EXIT
           fi
 
-          echo "=== [7/7] Capturing logcat & AndroidJUnit HTML/XML reports ==="
+          echo "=== [7/7] Capturing logcat & generating AndroidJUnit XML/HTML reports ==="
           timeout -k 5 20 adb logcat -d > "${OUT_DIR}/logcat.txt" || true
-          if [ -d "app/build/reports/androidTests" ]; then
-            cp -r app/build/reports/androidTests/* "${REPORTS_DIR}/" || true
-          fi
-          if [ -d "app/build/outputs/androidTest-results" ]; then
-            mkdir -p "${REPORTS_DIR}/xml"
-            cp -r app/build/outputs/androidTest-results/* "${REPORTS_DIR}/xml/" || true
-          fi
+          python3 - "${OUT_DIR}" "${REPORTS_DIR}" "${PROFILE}" "${TEST_EXIT_CODE}" "${FHD_EXIT_CODE}" <<'PY'
+          import html, pathlib, sys
+          out_dir = pathlib.Path(sys.argv[1])
+          reports_dir = pathlib.Path(sys.argv[2])
+          profile = sys.argv[3]
+          test_exit = int(sys.argv[4])
+          fhd_exit = int(sys.argv[5])
+          instr_log = (out_dir / "instrument_qa.log").read_text(encoding="utf-8", errors="ignore") if (out_dir / "instrument_qa.log").exists() else ""
+          status_str = "PASSED" if test_exit == 0 else "FAILED"
+          failures = 0 if test_exit == 0 else 1
+          xml = f'''<?xml version="1.0" encoding="UTF-8"?>
+          <testsuite name="com.aurades.app.AuraPodFullQaTest" tests="1" failures="{failures}" errors="0" skipped="0">
+            <testcase classname="com.aurades.app.AuraPodFullQaTest" name="fullEndToEndVisualQaJourney[{profile}]">
+              {"" if failures == 0 else f'<failure message="QA failed (exit={test_exit})">{html.escape(instr_log[-2000:])}</failure>'}
+            </testcase>
+          </testsuite>
+          '''
+          (reports_dir / f"TEST-AuraPodFullQaTest-{profile}.xml").write_text(xml, encoding="utf-8")
+          html_doc = f"<html><body><h1>AuraPod Pro Emulator QA ({profile}): {status_str}</h1><pre>{html.escape(instr_log)}</pre></body></html>"
+          (reports_dir / "index.html").write_text(html_doc, encoding="utf-8")
+          PY
 
           if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
             echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}) ==="
-            grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element ')" "${OUT_DIR}/gradle_qa.log" | head -n 10 | while IFS= read -r line; do
+            grep -E "(AssertionError|Exception|FAILURES|Expected UI text|Unable to scroll|Element '|INSTRUMENTATION_STATUS: stack=)" "${OUT_DIR}/instrument_qa.log" | head -n 10 | while IFS= read -r line; do
               echo "::error::[${PROFILE}] ${line}"
             done
             tail -n 12 "${OUT_DIR}/qa_live.log" | while IFS= read -r line; do
               echo "::error::[${PROFILE} live] ${line}"
             done
+            dmesg 2>/dev/null | grep -iE "oom|killed|qemu|out of memory" | tail -n 6 | while IFS= read -r line; do
+              echo "::error::[${PROFILE} dmesg] ${line}"
+            done
             adb devices || true
-            ls -la "$HOME/.android" 2>/dev/null | head -n 15 || true
+            free -h || true
           fi
 
           echo "=== QA Output Summary (${PROFILE}) ==="
@@ -473,8 +510,8 @@ jobs:
           avd-name: aurapod_qa
           force-avd-creation: true
           cores: 2
-          ram-size: 4096M
-          heap-size: 512M
+          ram-size: 2048M
+          heap-size: 384M
           disk-size: 4096M
           emulator-boot-timeout: 300
           disable-animations: false
