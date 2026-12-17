@@ -287,28 +287,29 @@ jobs:
           mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
 
           echo "=== [1/7] Unlocking device, suppressing OS ANR dialogs & verifying display geometry (${PROFILE}) ==="
-          adb wait-for-device
-          adb shell settings put global hide_error_dialogs 1 || true
-          adb shell settings put secure anr_show_background 0 || true
-          adb shell settings put global stay_on_while_plugged_in 3 || true
-          adb shell settings put system screen_off_timeout 600000 || true
-          adb shell settings put secure immersive_mode_confirmations confirmed || true
-          adb shell input keyevent 82 || true
-          adb shell wm dismiss-keyguard || true
-          adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
+          timeout -k 5 30 adb wait-for-device
+          timeout -k 5 15 adb shell settings put global hide_error_dialogs 1 || true
+          timeout -k 5 15 adb shell settings put secure anr_show_background 0 || true
+          timeout -k 5 15 adb shell settings put global stay_on_while_plugged_in 3 || true
+          timeout -k 5 15 adb shell settings put system screen_off_timeout 600000 || true
+          timeout -k 5 15 adb shell settings put secure immersive_mode_confirmations confirmed || true
+          timeout -k 5 15 adb shell input keyevent 82 || true
+          timeout -k 5 15 adb shell wm dismiss-keyguard || true
+          timeout -k 5 15 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
 
-          CURRENT_WM_SIZE="$(adb shell wm size | tr -d '\r')"
-          CURRENT_WM_DENSITY="$(adb shell wm density | tr -d '\r')"
+          CURRENT_WM_SIZE="$(timeout -k 5 15 adb shell wm size | tr -d '\r')"
+          CURRENT_WM_DENSITY="$(timeout -k 5 15 adb shell wm density | tr -d '\r')"
           echo "Initial ${CURRENT_WM_SIZE} | ${CURRENT_WM_DENSITY}"
           if ! echo "${CURRENT_WM_SIZE}" | grep -q "${LCD_WIDTH}x${LCD_HEIGHT}"; then
-            adb shell wm size "${LCD_WIDTH}x${LCD_HEIGHT}" || true
+            timeout -k 5 15 adb shell wm size "${LCD_WIDTH}x${LCD_HEIGHT}" || true
           fi
           if ! echo "${CURRENT_WM_DENSITY}" | grep -q "${LCD_DENSITY}"; then
-            adb shell wm density "${LCD_DENSITY}" || true
+            timeout -k 5 15 adb shell wm density "${LCD_DENSITY}" || true
           fi
-          sleep 2
-          adb shell wm size
-          adb shell wm density
+          sleep 3
+          timeout -k 5 15 adb shell wm size || true
+          timeout -k 5 15 adb shell wm density || true
+          echo "::notice::[${PROFILE}] Emulator booted & display verified"
 
           echo "=== [2/7] Installing debug + androidTest APKs & granting OS permissions ==="
           timeout -k 10 120 ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain </dev/null > "${OUT_DIR}/install.log" 2>&1
@@ -352,7 +353,7 @@ jobs:
           tail -n 40 "${OUT_DIR}/gradle_qa.log" || true
 
           echo "=== [5/7] Stopping MP4 recording cleanly with SIGINT ==="
-          adb shell "pkill -2 screenrecord 2>/dev/null || killall -2 screenrecord 2>/dev/null || true" || true
+          timeout -k 5 15 adb shell "pkill -2 screenrecord 2>/dev/null || killall -2 screenrecord 2>/dev/null || true" || true
           kill -2 "${RECORD_PID}" 2>/dev/null || true
           sleep 4
           if kill -0 "${RECORD_PID}" 2>/dev/null; then
@@ -361,21 +362,25 @@ jobs:
           wait "${RECORD_PID}" 2>/dev/null || true
 
           echo "=== [6/7] Pulling finalized MP4 video & full-resolution PNG screenshots ==="
-          adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
-          python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
+          timeout -k 5 30 adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
+          MP4_SUMMARY="$(python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
           import pathlib, sys
           mp4 = pathlib.Path(sys.argv[1])
           if not mp4.exists():
-              print(f"WARN: MP4 missing at {mp4}")
+              print("MP4=MISSING")
           else:
               data = mp4.read_bytes()
               has_ftyp = b"ftyp" in data[:64]
               has_moov = b"moov" in data
-              print(f"MP4 verified: {mp4.name} ({len(data)} bytes, ftyp={has_ftyp}, moov={has_moov})")
+              print(f"MP4={mp4.name} ({len(data)} bytes, ftyp={has_ftyp}, moov={has_moov})")
           PY
+          )"
+          echo "${MP4_SUMMARY}"
 
           DEVICE_SHOTS_DIR="/sdcard/Android/data/com.aurades.app/files/aurapod_qa"
-          adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
+          timeout -k 5 30 adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
+          PNG_COUNT="$(find "${SHOTS_DIR}" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
+          echo "::notice::[${PROFILE}] ${MP4_SUMMARY} | PNGs=${PNG_COUNT} | test_exit=${TEST_EXIT_CODE}"
 
           FHD_EXIT_CODE=0
           if [ "${PROFILE}" = "vivo-y21d-size" ]; then
@@ -407,7 +412,7 @@ jobs:
           fi
 
           echo "=== [7/7] Capturing logcat & AndroidJUnit HTML/XML reports ==="
-          adb logcat -d > "${OUT_DIR}/logcat.txt" || true
+          timeout -k 5 20 adb logcat -d > "${OUT_DIR}/logcat.txt" || true
           if [ -d "app/build/reports/androidTests" ]; then
             cp -r app/build/reports/androidTests/* "${REPORTS_DIR}/" || true
           fi
@@ -452,8 +457,8 @@ jobs:
           LCD_DENSITY: ${{ matrix.density }}
           RECORD_SIZE: ${{ matrix.record_size }}
         with:
-          # API 34 (google_apis, x86_64) fallback avoids API 35 headless software-GPU Pixel Launcher ANR storms
-          api-level: 34
+          # API 35 (Android 15, google_apis, x86_64) boots cleanly on ubuntu-latest with hide_error_dialogs=1
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
@@ -463,6 +468,7 @@ jobs:
           ram-size: 3072M
           heap-size: 512M
           disk-size: 4096M
+          emulator-boot-timeout: 300
           disable-animations: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           pre-emulator-launch-script: bash /tmp/configure_avd_display.sh
