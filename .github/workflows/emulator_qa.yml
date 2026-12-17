@@ -148,8 +148,9 @@ jobs:
   emulator_qa:
     name: Emulator QA (${{ matrix.name }} • ${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
     needs: unit_tests_and_release_guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
+    # Pin ubuntu-22.04 for mature QEMU/KVM + SwiftShader stability (ubuntu-24.04/latest triggers QEMU segfaults on API 35)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -511,16 +512,14 @@ jobs:
 
           if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
             echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}, instr_cmd_exit=${INSTR_CMD_EXIT}) ==="
-            echo "::error::[${PROFILE}] instr_cmd_exit=${INSTR_CMD_EXIT} | adb_devices=$(adb devices 2>&1 | tr '\n' ' ')"
-            grep -v "^[[:space:]]*$" "${OUT_DIR}/instrument_qa.log" | tail -n 15 | while IFS= read -r line; do
-              echo "::error::[${PROFILE} instr] ${line}"
-            done
-            tail -n 10 "${OUT_DIR}/qa_live.log" | while IFS= read -r line; do
-              echo "::error::[${PROFILE} live] ${line}"
-            done
-            dmesg 2>/dev/null | grep -iE "oom|killed|qemu|out of memory" | tail -n 4 | while IFS= read -r line; do
-              echo "::error::[${PROFILE} dmesg] ${line}"
-            done
+            ADB_STATE="$(adb devices 2>&1 | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g')"
+            LIVE_TAIL="$(grep -v 'beginning of' "${OUT_DIR}/qa_live.log" 2>/dev/null | tail -n 12 | tr '\n' ' | ' | cut -c1-900)"
+            INSTR_TAIL="$(grep -E '(AssertionError|Exception|FAILURES|shortMsg|stack=|Error)' "${OUT_DIR}/instrument_qa.log" 2>/dev/null | head -n 6 | tr '\n' ' | ' | cut -c1-900)"
+            CRASH_TAIL="$(dmesg 2>/dev/null | grep -iE 'segfault|oom|killed|qemu|traps:' | tail -n 4 | tr '\n' ' | ' | cut -c1-500)"
+            echo "::error::[${PROFILE}] exit=${TEST_EXIT_CODE} instr=${INSTR_CMD_EXIT} | adb=${ADB_STATE}"
+            [ -n "${LIVE_TAIL}" ] && echo "::error::[${PROFILE} LIVE] ${LIVE_TAIL}"
+            [ -n "${INSTR_TAIL}" ] && echo "::error::[${PROFILE} INSTR] ${INSTR_TAIL}"
+            [ -n "${CRASH_TAIL}" ] && echo "::error::[${PROFILE} DMESG] ${CRASH_TAIL}"
             free -h || true
           fi
 
@@ -550,8 +549,8 @@ jobs:
           LCD_DENSITY: ${{ matrix.density }}
           RECORD_SIZE: ${{ matrix.record_size }}
         with:
-          # API 35 (Android 15, google_apis, x86_64) boots cleanly on ubuntu-latest with hide_error_dialogs=1
-          api-level: 35
+          # API 34 (Android 14, google_apis, x86_64) on ubuntu-22.04: stable KVM/SwiftShader fallback after API 35 QEMU crashes on ubuntu-24.04
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6
