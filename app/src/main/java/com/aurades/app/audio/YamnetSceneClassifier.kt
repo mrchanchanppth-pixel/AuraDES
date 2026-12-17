@@ -324,6 +324,8 @@ class YamnetSceneSmoother(
     private var activeScene: AiAudioScene = initialScene
     private var emaProbs: SceneProbabilities = initialDistribution(initialScene)
     private var lastSwitchMs: Long = Long.MIN_VALUE
+    private var pendingCandidate: AiAudioScene? = null
+    private var pendingCandidateSinceMs: Long = Long.MIN_VALUE
 
     @Synchronized
     fun update(observation: SceneProbabilities, timestampMs: Long): AiAudioScene {
@@ -338,25 +340,39 @@ class YamnetSceneSmoother(
             movieCinema = emaProbs.movieCinema * inv + norm.movieCinema * alpha
         ).normalized()
 
-        if (lastSwitchMs == Long.MIN_VALUE) {
-            lastSwitchMs = timestampMs
-        }
-
         val candidate = emaProbs.dominantScene()
-        if (candidate == activeScene) {
-            return activeScene
-        }
-
-        val elapsedSinceSwitch = (timestampMs - lastSwitchMs).coerceAtLeast(0L)
         val candidateProb = emaProbs.forScene(candidate)
         val currentProb = emaProbs.forScene(activeScene)
 
-        if (elapsedSinceSwitch >= minHoldMs &&
-            candidateProb >= minConfidenceToSwitch &&
-            candidateProb >= currentProb + switchMargin
+        if (candidate == activeScene ||
+            candidateProb < minConfidenceToSwitch ||
+            candidateProb < currentProb + switchMargin
         ) {
+            pendingCandidate = null
+            pendingCandidateSinceMs = Long.MIN_VALUE
+            return activeScene
+        }
+
+        // Require the challenger scene to stay continuously dominant for minHoldMs (3.5s)
+        // so alternating bursts or brief transients never cause nervous scene flapping.
+        if (pendingCandidate != candidate) {
+            pendingCandidate = candidate
+            pendingCandidateSinceMs = timestampMs
+            return activeScene
+        }
+
+        val pendingHeldMs = (timestampMs - pendingCandidateSinceMs).coerceAtLeast(0L)
+        val cooldownElapsedMs = if (lastSwitchMs == Long.MIN_VALUE) {
+            minHoldMs
+        } else {
+            (timestampMs - lastSwitchMs).coerceAtLeast(0L)
+        }
+
+        if (pendingHeldMs >= minHoldMs && cooldownElapsedMs >= minHoldMs) {
             activeScene = candidate
             lastSwitchMs = timestampMs
+            pendingCandidate = null
+            pendingCandidateSinceMs = Long.MIN_VALUE
         }
         return activeScene
     }
@@ -375,6 +391,8 @@ class YamnetSceneSmoother(
         activeScene = scene
         emaProbs = initialDistribution(scene)
         lastSwitchMs = timestampMs
+        pendingCandidate = null
+        pendingCandidateSinceMs = Long.MIN_VALUE
     }
 
     private fun initialDistribution(scene: AiAudioScene): SceneProbabilities = when (scene) {

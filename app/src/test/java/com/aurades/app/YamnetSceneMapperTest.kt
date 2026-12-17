@@ -91,20 +91,22 @@ class YamnetSceneMapperTest {
         assertEquals("Alternating 1s bursts must not cause scene flapping", 0, switches)
         assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.getActiveScene())
 
-        // Sustained Speech signal: must HOLD during < 3.5s window, then switch cleanly once sustained >= 3.5s
+        // Sustained Speech signal: must HOLD during < 3.5s continuous window, then switch cleanly
         smoother.reset(scene = AiAudioScene.ACOUSTIC_VOCAL_BALLAD, timestampMs = 10_000L)
-        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 11_000L))
-        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 12_500L))
-        // Still inside 3.5s hold at 13_400ms
-        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 13_400L))
-        // Sustained past 3.5s hold (14_000ms -> 4.0s elapsed) -> switches cleanly to Speech!
-        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(speechBurst, 14_000L))
+        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 10_000L))
+        // Starts continuous pending hold at 11_500ms once EMA crosses margin
+        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 11_500L))
+        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 13_000L))
+        assertEquals(AiAudioScene.ACOUSTIC_VOCAL_BALLAD, smoother.update(speechBurst, 14_500L))
+        // Sustained >= 3.5s continuously (15_100 - 11_500 = 3.6s) -> switches cleanly to Speech!
+        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(speechBurst, 15_100L))
 
-        // Immediately sending a 1.5s Bass spike after switching must stay locked on Speech during hold
-        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(bassBurst, 15_500L))
-        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(bassBurst, 17_000L))
-        // Sustained Bass past hold window transitions cleanly to Bass / High-Energy Music
-        assertEquals(AiAudioScene.BASS_HIGH_ENERGY, smoother.update(bassBurst, 18_500L))
+        // Immediately sending Bass bursts must stay locked on Speech during the 3.5s hold window
+        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(bassBurst, 16_000L))
+        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(bassBurst, 17_500L))
+        assertEquals(AiAudioScene.SPEECH_PODCAST_CALL, smoother.update(bassBurst, 19_500L))
+        // Sustained Bass past continuous 3.5s hold transitions cleanly to Bass / High-Energy Music
+        assertEquals(AiAudioScene.BASS_HIGH_ENERGY, smoother.update(bassBurst, 21_200L))
     }
 
     @Test
