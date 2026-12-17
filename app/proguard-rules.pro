@@ -45,3 +45,16 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
+
+# Google LiteRT / TensorFlow Lite JNI & YAMNet offline classifier preservation
+-keep class org.tensorflow.lite.** { *; }
+-keepclassmembers class org.tensorflow.lite.** {
+    native <methods>;
+    *;
+}
+-keep @org.tensorflow.lite.annotations.UsedByReflection class * { *; }
+-keepclassmembers class * {
+    @org.tensorflow.lite.annotations.UsedByReflection *;
+}
+-dontwarn org.tensorflow.lite.**
+-dontwarn com.google.ai.edge.litert.**

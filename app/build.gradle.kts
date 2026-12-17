@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Base64
 
 plugins {
@@ -92,6 +93,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -126,6 +131,8 @@ dependencies {
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
+    implementation("com.google.ai.edge.litert:litert-api:1.4.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
@@ -137,4 +144,57 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Idempotent, CI-safe YAMNet offline model fetch (gracefully warns and skips if offline)
+val downloadYamnetModel by tasks.registering {
+    group = "audio"
+    description = "Downloads Google's offline quantized YAMNet TFLite model into assets/models/yamnet.tflite if absent."
+    val modelFile = layout.projectDirectory.file("src/main/assets/models/yamnet.tflite").asFile
+    outputs.upToDateWhen { modelFile.exists() && modelFile.length() > 1_000_000L }
+
+    doLast {
+        if (modelFile.exists() && modelFile.length() > 1_000_000L) {
+            logger.lifecycle("YAMNet offline model already present (${modelFile.length()} bytes).")
+            return@doLast
+        }
+        val mirrorUrls = listOf(
+            "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
+            "https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/resolve/main/yamnet.tflite"
+        )
+        modelFile.parentFile?.mkdirs()
+        val tempFile = File(modelFile.parentFile, "yamnet.tflite.part")
+        var downloaded = false
+        for (url in mirrorUrls) {
+            try {
+                val conn = URI(url).toURL().openConnection().apply {
+                    connectTimeout = 10_000
+                    readTimeout = 20_000
+                }
+                conn.getInputStream().use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (tempFile.exists() && tempFile.length() > 1_000_000L) {
+                    if (modelFile.exists()) modelFile.delete()
+                    tempFile.renameTo(modelFile)
+                    logger.lifecycle("Bundled offline YAMNet model from $url (${modelFile.length()} bytes).")
+                    downloaded = true
+                    break
+                }
+            } catch (ex: Exception) {
+                logger.warn("Unable to download YAMNet from $url (${ex.message}); trying fallback.")
+            } finally {
+                if (!downloaded && tempFile.exists()) tempFile.delete()
+            }
+        }
+        if (!downloaded) {
+            logger.warn("YAMNet model unavailable offline — app will build and run cleanly with adaptive heuristic fallback.")
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(downloadYamnetModel)
 }

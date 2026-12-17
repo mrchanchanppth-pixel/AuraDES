@@ -84,6 +84,31 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Fetch offline YAMNet model (graceful fallback if unreachable)
+        run: |
+          set +e
+          MODEL_DIR="app/src/main/assets/models"
+          MODEL_PATH="${MODEL_DIR}/yamnet.tflite"
+          mkdir -p "${MODEL_DIR}"
+          if [ ! -s "${MODEL_PATH}" ]; then
+            curl -fSL --connect-timeout 15 --max-time 60 \
+              "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite" \
+              -o "${MODEL_PATH}.tmp" \
+            || curl -fSL --connect-timeout 15 --max-time 60 \
+              "https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/resolve/main/yamnet.tflite" \
+              -o "${MODEL_PATH}.tmp"
+            if [ -s "${MODEL_PATH}.tmp" ]; then
+              mv "${MODEL_PATH}.tmp" "${MODEL_PATH}"
+            else
+              rm -f "${MODEL_PATH}.tmp"
+            fi
+          fi
+          if [ -s "${MODEL_PATH}" ]; then
+            ls -lh "${MODEL_PATH}"
+          else
+            echo "::warning::Offline YAMNet download skipped; adaptive heuristic fallback will be used."
+          fi
+
       - name: Run unit tests
         run: |
           set -o pipefail
@@ -134,6 +159,9 @@ jobs:
 
           cp "$SRC_APK" "$OUT_APK"
           echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          APK_BYTES="$(wc -c < "$OUT_APK" | tr -d '[:space:]')"
+          APK_MB="$(awk "BEGIN { printf \"%.2f\", ${APK_BYTES}/1048576 }")"
+          echo "Staged arm64-v8a release APK: ${OUT_APK} (${APK_MB} MB, ${APK_BYTES} bytes)"
           ls -lh "$OUT_APK"
 
       - name: Upload release APK workflow artifact
@@ -153,11 +181,10 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "• Ultra-lightweight native headphone release (Android 12-15 arm64-v8a) with In-App Browser cleanly removed"
-            echo "• New interactive 3D wireless charging case & dual-earbud animations with fluid 60-120fps spring physics and touch/drag response"
-            echo "• Choreographed case-opening entrance animation with cyan/violet ambient aura and borderless OLED Device Overview"
-            echo "• Silky iOS horizontal slide+fade transitions between Device Overview and Sound Controls, wider earbud spacing, and instant Forget This Device flow"
-            echo "• Restored clean headphone-only App Settings while preserving 100% of Real-Time AI Smart Audio DSP & Smart Distance Mic"
+            echo "• Retuned all 4 Sound Modes (Natural, 3D Spatial, AI Adaptive, Sub-Bass 3D) specifically for Monster Aura Fit D02 with balanced perceived loudness"
+            echo "• Upgraded Sub-Bass 3D to a deep, tight, warm Studio Subwoofer signature (22 Hz subsonic guard, +6.2 dB @ 58 Hz, -2.8 dB clarity pocket, forward 2.6 kHz vocals, fast tight MBC, -6.0 dB headroom guard)"
+            echo "• Integrated Google's lightweight offline YAMNet model via LiteRT (arm64-v8a) into AI Adaptive with 4 audio-scene profiles, EMA + 3.5s hysteresis smoothing, and battery/DRM fallbacks"
+            echo "• Added click-free 220ms manual mode ramping and 500ms AI scene crossfades with legacy BassBoost strictly disabled"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then

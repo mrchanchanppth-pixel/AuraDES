@@ -353,7 +353,7 @@ class MicrophoneAndWatchdogTest {
         assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, false, true))
         assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, true, false))
 
-        // Map Sub-Bass 3D 10-band curve onto a typical 5-band Android OEM Equalizer
+        // Map Sub-Bass 3D 12-band Studio Subwoofer curve onto a typical 5-band Android OEM Equalizer
         val subBass3dProfile = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.SUB_BASS_3D,
             subBassPercent = 85,
@@ -361,42 +361,33 @@ class MicrophoneAndWatchdogTest {
             vocalPercent = 90
         )
         val band60Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 60f)
-        val band230Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 230f)
-        val band910Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 910f)
-        val band3600Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 3600f)
-        val band14000Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 14000f)
+        val band240Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 240f)
+        val band1200Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 1200f)
+        val band2600Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 2600f)
+        val band12000Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 12000f)
 
-        assertTrue("60 Hz fallback band should preserve deep Sub-Bass 3D punch ($band60Hz)", band60Hz > 8.5f)
-        assertTrue("230 Hz fallback band should preserve deep anti-mud scoop ($band230Hz)", band230Hz < -3.0f)
-        assertTrue("910 Hz fallback band should stay neutral near 0 dB ($band910Hz)", band910Hz in -0.5f..0.2f)
-        assertTrue("3.6 kHz fallback band should preserve crisp vocal clarity ($band3600Hz)", band3600Hz > 4.5f)
-        assertTrue("14 kHz fallback band should preserve airy 3D sparkle ($band14000Hz)", band14000Hz > 4.5f)
+        assertTrue("60 Hz fallback band should preserve deep Studio Subwoofer hit ($band60Hz)", band60Hz > 5.5f)
+        assertTrue("240 Hz fallback band should preserve clarity pocket scoop ($band240Hz)", band240Hz <= -2.7f)
+        assertTrue("1.2 kHz fallback band should preserve natural vocal warmth ($band1200Hz)", band1200Hz in 0.6f..1.0f)
+        assertTrue("2.6 kHz fallback band should preserve forward vocal presence ($band2600Hz)", band2600Hz >= 2.2f)
+        assertTrue("12 kHz fallback band should preserve airy detail ($band12000Hz)", band12000Hz >= 2.0f)
 
         // Millibel conversion clamps cleanly to hardware bounds
         assertEquals(740.toShort(), AuraDspTuning.gainDbToMillibels(7.4f, (-1500).toShort(), 1500.toShort()))
         assertEquals(1000.toShort(), AuraDspTuning.gainDbToMillibels(12.0f, (-1000).toShort(), 1000.toShort()))
         assertEquals((-1000).toShort(), AuraDspTuning.gainDbToMillibels(-12.0f, (-1000).toShort(), 1000.toShort()))
 
-        // BassBoost fallback strength: 0 when flat Natural, punchy in Sub-Bass 3D / Max Thump
-        val naturalFlat = AuraDspTuning.resolveProfile(
-            soundMode = SoundMode.NATURAL,
-            subBassPercent = SubBassPreset.OFF.targetPercent,
-            surroundPercent = 0,
-            vocalPercent = VocalPreset.NATURAL.targetPercent
-        )
-        assertEquals(0.toShort(), AuraDspTuning.calculateFallbackBassBoostStrength(naturalFlat))
-
-        val subBass3dStrength = AuraDspTuning.calculateFallbackBassBoostStrength(subBass3dProfile)
-        assertTrue("Sub-Bass 3D fallback BassBoost ($subBass3dStrength) should be strong and punchy", subBass3dStrength in 580..700)
-
-        val maxThump = AuraDspTuning.resolveProfile(
-            soundMode = SoundMode.NATURAL,
-            subBassPercent = SubBassPreset.MAX_THUMP.targetPercent,
-            surroundPercent = SurroundPreset.NATURAL.targetPercent,
-            vocalPercent = VocalPreset.NATURAL.targetPercent
-        )
-        val maxStrength = AuraDspTuning.calculateFallbackBassBoostStrength(maxThump)
-        assertTrue("Max Thump BassBoost ($maxStrength) should stay capped <= 850", maxStrength in 750..850)
+        // Legacy BassBoost is strictly disabled (0) across ALL modes to prevent double-boosting/clipping
+        for (mode in SoundMode.entries) {
+            val profile = AuraDspTuning.resolveProfile(
+                soundMode = mode,
+                subBassPercent = SubBassPreset.MAX_THUMP.targetPercent,
+                surroundPercent = SurroundPreset.CINEMA_3D.targetPercent,
+                vocalPercent = VocalPreset.STUDIO_CRISP.targetPercent
+            )
+            assertEquals("Legacy BassBoost must stay 0 in $mode", 0.toShort(), profile.legacyBassBoostStrength)
+            assertEquals("Fallback BassBoost must stay 0 in $mode", 0.toShort(), AuraDspTuning.calculateFallbackBassBoostStrength(profile))
+        }
     }
 
     @Test

@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.audiofx.Visualizer
+import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -18,11 +20,8 @@ import kotlin.math.exp
 import kotlin.math.hypot
 
 /**
- * Pure, unit-testable FFT spectral energy classifier & exponential smoother for AI Adaptive mode.
- *
- * Maps live FFT energy ratios into a normalized `musicBlend` in `[0.0f..1.0f]`:
- * - `0.0f`: Speech / Gaming Focus (mid-range 300-4000 Hz vocal & footstep energy dominates)
- * - `1.0f`: Music / Media Richness (sub-bass 20-250 Hz & treble 4-16 kHz energy active)
+ * Pure, unit-testable FFT spectral energy helper & exponential smoother retained for lightweight
+ * silence detection and compatibility.
  */
 object AiSpectrumClassifier {
 
@@ -31,11 +30,6 @@ object AiSpectrumClassifier {
     private const val SPEECH_MEDIA_FLOOR = 0.22f
     private const val MUSIC_MEDIA_CEILING = 0.58f
 
-    /**
-     * Classifies an Android [Visualizer] FFT byte array (`[DC, Nyquist, Re1, Im1, Re2, Im2, ...]`)
-     * into a target `musicBlend` (`0.0f` = Speech/Gaming, `1.0f` = Music/Media), or returns `null`
-     * when the audio frame is near silence so pauses never cause pumping or jitter.
-     */
     fun classifyFftToMusicBlend(
         fftBytes: ByteArray,
         sampleRateHz: Int = 44_100
@@ -75,10 +69,6 @@ object AiSpectrumClassifier {
             .coerceIn(0f, 1f)
     }
 
-    /**
-     * Exponentially damps [currentBlend] toward [targetBlend] over [elapsedMs] with time constant
-     * [tauMs] (~300-500 ms settling) so real-time AI Adaptive EQ updates stay silky and pump-free.
-     */
     fun smoothStep(
         currentBlend: Float,
         targetBlend: Float,
@@ -95,18 +85,32 @@ object AiSpectrumClassifier {
 }
 
 /**
- * Lightweight, zero-crash real-time audio spectrum analyzer backed by Android's [Visualizer].
+ * Low-priority background audio scene analyzer for `AI Adaptive` mode powered by Google's offline
+ * quantized **YAMNet** LiteRT model (`yamnet.tflite`, 16 kHz mono float, 521 AudioSet classes)
+ * with graceful spectral/adaptive fallback when DRM or permissions block live capture.
  *
- * Strictly guarded for Android 15:
- * - Only runs while earbuds are connected, AI Adaptive mode is active, and `RECORD_AUDIO` is granted.
- * - Gracefully falls back to [AuraDspTuning.DEFAULT_AI_ADAPTIVE_BLEND] if restricted by OEM/OS.
- * - Guarantees deterministic `Visualizer.release()` on stop, mode switch, disconnect, or destroy.
+ * Key safeguards:
+ * - Never requests nagging runtime permissions during playback.
+ * - Runs inference strictly on a dedicated low-priority background coroutine (never UI or audio thread).
+ * - Analyzes ~1-second rolling windows throttled every `1.75 s` (`1.5-2.0 s`).
+ * - Applies EMA (`alpha = 0.35`) + `3.5 s` hysteresis hold via [YamnetSceneSmoother] to prevent flapping.
+ * - Automatically pauses inference when audio stops/idles, another mode is active, or screen is off with no playback.
  */
 class AiAdaptiveSpectrumAnalyzer(
     context: Context,
-    private val onBlendUpdated: (Float) -> Unit
+    private val onSceneChanged: (AiAudioScene) -> Unit
 ) {
     private val appContext = context.applicationContext
+    private val powerManager: PowerManager? by lazy {
+        appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
+    private val yamnetRunner = YamnetTfliteRunner(appContext)
+    private val sceneSmoother = YamnetSceneSmoother(
+        initialScene = AuraDspTuning.DEFAULT_AI_SCENE,
+        emaAlpha = YamnetSceneSmoother.DEFAULT_EMA_ALPHA,
+        minHoldMs = YamnetSceneSmoother.DEFAULT_MIN_HOLD_MS
+    )
+
     private val analyzerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
 
@@ -114,14 +118,20 @@ class AiAdaptiveSpectrumAnalyzer(
     private var visualizer: Visualizer? = null
     private var attachedSessionId: Int = -1
     private var fallbackLogged: Boolean = false
+    private var lastEmittedScene: AiAudioScene = AuraDspTuning.DEFAULT_AI_SCENE
 
     @Volatile
-    private var smoothedBlend: Float = AuraDspTuning.DEFAULT_AI_ADAPTIVE_BLEND
+    private var playbackActive: Boolean = false
+
+    fun setPlaybackActive(active: Boolean) {
+        playbackActive = active
+    }
 
     fun startIfEligible(preferredSessionId: Int?) {
         synchronized(lock) {
             if (!hasRecordAudioPermission()) {
                 releaseVisualizerLocked()
+                logFallbackOnce("RECORD_AUDIO not granted — using calibrated AI Adaptive music profile")
                 return
             }
             val targetSession = preferredSessionId?.takeIf { it > 0 } ?: 0
@@ -134,15 +144,7 @@ class AiAdaptiveSpectrumAnalyzer(
                 ?: if (targetSession != 0) createVisualizerSafely(0) else null
 
             if (created == null) {
-                if (!fallbackLogged) {
-                    fallbackLogged = true
-                    AuraDiagnosticsLog.info(
-                        "AI",
-                        "Visualizer restricted on device — using calibrated AI Adaptive curve"
-                    )
-                }
-                smoothedBlend = AuraDspTuning.DEFAULT_AI_ADAPTIVE_BLEND
-                onBlendUpdated(smoothedBlend)
+                logFallbackOnce("Audio capture restricted by OS/DRM — using calibrated AI Adaptive music profile")
                 return
             }
 
@@ -153,39 +155,100 @@ class AiAdaptiveSpectrumAnalyzer(
 
             AuraDiagnosticsLog.ok(
                 "AI",
-                "AI Adaptive live spectrum analyzer active (session=$actualSession, fft=$captureSize)"
+                "AI Adaptive YAMNet background analyzer active (session=$actualSession, sr=${sampleRateHz}Hz)"
             )
 
             pollJob = analyzerScope.launch {
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                } catch (_: Throwable) {
+                    // Ignore thread priority restriction
+                }
+
+                val waveformBuffer = ByteArray(captureSize)
                 val fftBuffer = ByteArray(captureSize)
-                var lastTickMs = SystemClock.elapsedRealtime()
+                val rollingWindow16k = FloatArray(YamnetSceneMapper.YAMNET_WINDOW_SAMPLES)
+                var rollingWritePos = 0
+                var filledSamples = 0
+                var lastInferenceMs = 0L
+
                 while (isActive) {
-                    delay(POLL_INTERVAL_MS)
+                    // Battery guard: pause capture & inference when audio is idle or screen is off with no playback
+                    val isScreenInteractive = try {
+                        powerManager?.isInteractive != false
+                    } catch (_: Exception) {
+                        true
+                    }
+                    if (!playbackActive || (!isScreenInteractive && !playbackActive)) {
+                        delay(IDLE_SLEEP_MS)
+                        continue
+                    }
+
+                    delay(CAPTURE_POLL_INTERVAL_MS)
                     val activeViz = synchronized(lock) { visualizer } ?: break
-                    val status = try {
-                        activeViz.getFft(fftBuffer)
+
+                    val waveStatus = try {
+                        activeViz.getWaveForm(waveformBuffer)
                     } catch (_: RuntimeException) {
                         Visualizer.ERROR
                     }
-                    if (status != Visualizer.SUCCESS) continue
+
+                    if (waveStatus == Visualizer.SUCCESS) {
+                        val resampled = YamnetSceneMapper.resampleUnsigned8BitPcmTo16kHz(
+                            waveformBytes = waveformBuffer,
+                            sourceSampleRateHz = sampleRateHz
+                        )
+                        for (sample in resampled) {
+                            rollingWindow16k[rollingWritePos] = sample
+                            rollingWritePos = (rollingWritePos + 1) % rollingWindow16k.size
+                            if (filledSamples < rollingWindow16k.size) filledSamples++
+                        }
+                    }
 
                     val nowMs = SystemClock.elapsedRealtime()
-                    val elapsedMs = (nowMs - lastTickMs).coerceAtLeast(1L)
-                    lastTickMs = nowMs
+                    if (nowMs - lastInferenceMs < INFERENCE_INTERVAL_MS) {
+                        continue
+                    }
+                    lastInferenceMs = nowMs
 
-                    val targetBlend = AiSpectrumClassifier.classifyFftToMusicBlend(
-                        fftBytes = fftBuffer,
-                        sampleRateHz = sampleRateHz
-                    ) ?: continue
+                    // 1. Primary path: Offline Google YAMNet LiteRT inference on ~1s 16 kHz rolling window
+                    var probs: SceneProbabilities? = null
+                    if (filledSamples >= MIN_SAMPLES_FOR_YAMNET && yamnetRunner.isModelAvailable()) {
+                        val orderedWindow = linearizeRingBuffer(rollingWindow16k, rollingWritePos)
+                        if (hasAudibleRms(orderedWindow)) {
+                            val scores521 = yamnetRunner.classify(orderedWindow)
+                            if (scores521 != null) {
+                                probs = YamnetSceneMapper.mapScoresToSceneProbabilities(scores521)
+                            }
+                        }
+                    }
 
-                    val nextBlend = AiSpectrumClassifier.smoothStep(
-                        currentBlend = smoothedBlend,
-                        targetBlend = targetBlend,
-                        elapsedMs = elapsedMs,
-                        tauMs = AiSpectrumClassifier.DEFAULT_SMOOTHING_TAU_MS
-                    )
-                    smoothedBlend = nextBlend
-                    onBlendUpdated(nextBlend)
+                    // 2. Graceful fallback: Safe FFT spectral scene heuristic when YAMNet model is absent/DRM-zeroed
+                    if (probs == null) {
+                        val fftStatus = try {
+                            activeViz.getFft(fftBuffer)
+                        } catch (_: RuntimeException) {
+                            Visualizer.ERROR
+                        }
+                        if (fftStatus == Visualizer.SUCCESS) {
+                            probs = YamnetSceneMapper.classifySpectrumToSceneProbabilities(
+                                fftBytes = fftBuffer,
+                                sampleRateHz = sampleRateHz
+                            )
+                        }
+                    }
+
+                    if (probs == null) continue
+
+                    val nextScene = sceneSmoother.update(probs, nowMs)
+                    if (nextScene != lastEmittedScene) {
+                        lastEmittedScene = nextScene
+                        AuraDiagnosticsLog.info(
+                            "AI",
+                            "AI Adaptive scene -> ${nextScene.displayName}"
+                        )
+                        onSceneChanged(nextScene)
+                    }
                 }
             }
         }
@@ -199,6 +262,7 @@ class AiAdaptiveSpectrumAnalyzer(
 
     fun destroy() {
         stop()
+        yamnetRunner.close()
         analyzerScope.cancel()
     }
 
@@ -206,6 +270,13 @@ class AiAdaptiveSpectrumAnalyzer(
         pollJob?.cancel()
         pollJob = null
         releaseVisualizerLocked()
+    }
+
+    private fun logFallbackOnce(message: String) {
+        if (!fallbackLogged) {
+            fallbackLogged = true
+            AuraDiagnosticsLog.info("AI", message)
+        }
     }
 
     private fun releaseVisualizerLocked() {
@@ -238,7 +309,7 @@ class AiAdaptiveSpectrumAnalyzer(
         return try {
             viz = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
-            val desired = 256.coerceIn(range.getOrElse(0) { 128 }, range.getOrElse(1) { 1024 })
+            val desired = 1024.coerceIn(range.getOrElse(0) { 128 }, range.getOrElse(1) { 1024 })
             viz.captureSize = desired
             viz.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             val sampleRateHz = (viz.samplingRate / 1000).coerceIn(16_000, 96_000)
@@ -270,6 +341,31 @@ class AiAdaptiveSpectrumAnalyzer(
         }
     }
 
+    private fun linearizeRingBuffer(ring: FloatArray, writePos: Int): FloatArray {
+        val out = FloatArray(ring.size)
+        val tailLen = ring.size - writePos
+        System.arraycopy(ring, writePos, out, 0, tailLen)
+        if (writePos > 0) {
+            System.arraycopy(ring, 0, out, tailLen, writePos)
+        }
+        return out
+    }
+
+    private fun hasAudibleRms(samples: FloatArray): Boolean {
+        var sumSq = 0.0
+        val step = 4
+        var count = 0
+        var i = 0
+        while (i < samples.size) {
+            val s = samples[i].toDouble()
+            sumSq += s * s
+            count++
+            i += step
+        }
+        if (count == 0) return false
+        return (sumSq / count) >= SILENCE_RMS_SQ_THRESHOLD
+    }
+
     private data class VisualizerBundle(
         val visualizer: Visualizer,
         val sessionId: Int,
@@ -278,6 +374,10 @@ class AiAdaptiveSpectrumAnalyzer(
     )
 
     companion object {
-        private const val POLL_INTERVAL_MS = 120L
+        private const val CAPTURE_POLL_INTERVAL_MS = 160L
+        private const val INFERENCE_INTERVAL_MS = 1_750L // Throttled 1.5-2.0s rolling window inference
+        private const val IDLE_SLEEP_MS = 650L
+        private const val MIN_SAMPLES_FOR_YAMNET = 4_000
+        private const val SILENCE_RMS_SQ_THRESHOLD = 0.00012
     }
 }

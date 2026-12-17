@@ -1,15 +1,20 @@
 package com.aurades.app.audio
 
 import android.media.audiofx.AudioEffect
-import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
 import com.aurades.app.data.SoundMode
-import com.aurades.app.data.UtilityHelpers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -18,9 +23,10 @@ import kotlin.math.abs
  * session (either Global Output Mix session `0` or a dedicated player session such as Spotify,
  * YouTube, TikTok, Telegram, or Chrome).
  *
- * Uses primary 10-band [DynamicsProcessing] + [Virtualizer] when permitted by the HAL, and falls
- * back gracefully to [Equalizer] + [BassBoost] + [Virtualizer] if OEM Android 15 denies
- * [DynamicsProcessing] creation or control on Global Session `0`.
+ * Uses primary 12-band [DynamicsProcessing] + guarded [Virtualizer] when permitted by the HAL,
+ * and falls back gracefully to [Equalizer] + [Virtualizer] if OEM Android 15 denies
+ * [DynamicsProcessing] creation or control on Global Session `0`. Legacy `BassBoost` is strictly
+ * disabled (`0`) across all modes to prevent double-boosting and clipping.
  */
 class SessionDspHolder(
     val audioSessionId: Int,
@@ -28,19 +34,19 @@ class SessionDspHolder(
     val source: SessionSource = if (audioSessionId == 0) SessionSource.GLOBAL_MIX else SessionSource.APP_INTERNAL,
     val dynamicsProcessing: DynamicsProcessing? = null,
     val virtualizer: Virtualizer? = null,
-    val fallbackEqualizer: Equalizer? = null,
-    val fallbackBassBoost: BassBoost? = null
+    val fallbackEqualizer: Equalizer? = null
 ) {
     // Live parameter cache (accessed under AuraAudioEngine.lifecycleLock) to enable click-free
-    // in-place per-band Pre-EQ, MBC, & Limiter updates with zero redundant IPC or session recreation.
+    // in-place per-band Pre-EQ, MBC, InputGain, & Limiter updates with zero session recreation.
     var lastAppliedGainsDb: FloatArray? = null
     var lastAppliedMbcBands: List<MbcBandSpec>? = null
     var lastAppliedLimiter: LimiterSpec? = null
-    var lastAppliedBalance: Float? = null
+    var lastAppliedLeftInputGainDb: Float? = null
+    var lastAppliedRightInputGainDb: Float? = null
     var lastAppliedVirtualizerStrength: Int? = null
 
     val isUsingLegacyFallback: Boolean
-        get() = dynamicsProcessing == null && (fallbackEqualizer != null || fallbackBassBoost != null)
+        get() = dynamicsProcessing == null && fallbackEqualizer != null
 
     val isDumpDiscovered: Boolean
         get() = source == SessionSource.DUMP_PLAYBACK_CALLBACK ||
@@ -50,13 +56,12 @@ class SessionDspHolder(
     val hasAnyEffect: Boolean
         get() = dynamicsProcessing != null ||
             virtualizer != null ||
-            fallbackEqualizer != null ||
-            fallbackBassBoost != null
+            fallbackEqualizer != null
 
     val stackLabel: String
         get() = when {
             dynamicsProcessing != null -> "DynamicsProcessing"
-            isUsingLegacyFallback -> "Fallback EQ+Bass"
+            isUsingLegacyFallback -> "Fallback EQ"
             virtualizer != null -> "Virtualizer Only"
             else -> "None"
         }
@@ -124,17 +129,26 @@ class AuraAudioEngine private constructor() {
 
     private val lifecycleLock = Any()
     private val sessionsRegistry = MultiSessionRegistry<SessionDspHolder>()
+    private val rampScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var rampJob: Job? = null
 
     @Volatile
     private var normalizedBalance: Float = 0f
+
+    @Volatile
+    private var activeAiScene: AiAudioScene = AuraDspTuning.DEFAULT_AI_SCENE
 
     @Volatile
     private var activeProfile: AuraDspProfile = AuraDspTuning.resolveProfile(
         soundMode = SoundMode.AI_ADAPTIVE,
         subBassPercent = 85,
         surroundPercent = 75,
-        vocalPercent = 62
+        vocalPercent = 62,
+        aiScene = AuraDspTuning.DEFAULT_AI_SCENE
     )
+
+    @Volatile
+    private var appliedProfile: AuraDspProfile = activeProfile
 
     @Volatile
     private var lastGlobalDpError: String? = null
@@ -162,9 +176,6 @@ class AuraAudioEngine private constructor() {
 
     @Volatile
     private var lastLoggedMode: SoundMode? = null
-
-    @Volatile
-    private var aiAdaptiveBlend: Float = AuraDspTuning.DEFAULT_AI_ADAPTIVE_BLEND
 
     @Volatile
     private var lastSubBassPercent: Int = 85
@@ -209,6 +220,8 @@ class AuraAudioEngine private constructor() {
     fun setDspProcessingEnabled(enabled: Boolean) {
         synchronized(lifecycleLock) {
             if (!enabled) {
+                rampJob?.cancel()
+                rampJob = null
                 val wasEnabled = dspProcessingEnabled
                 dspProcessingEnabled = false
                 val drained = sessionsRegistry.clearAndDrain()
@@ -226,8 +239,9 @@ class AuraAudioEngine private constructor() {
                 dspProcessingEnabled = true
                 if (wasDisabled) {
                     AuraDiagnosticsLog.ok("DSP", "DSP enabled for connected Monster Aura fit D02")
+                    appliedProfile = activeProfile
                     ensureGlobalSessionIfAllowedLocked()
-                    applyStateToAllSessionsLocked()
+                    applyStateToAllSessionsLocked(activeProfile)
                 }
             }
         }
@@ -247,16 +261,19 @@ class AuraAudioEngine private constructor() {
             _stereoBalanceFlow.value = clean
             if (!dspProcessingEnabled) return
             ensureGlobalSessionIfAllowedLocked()
-            applyStateToAllSessionsLocked()
+            applyStateToAllSessionsLocked(appliedProfile)
         }
     }
 
     fun getNormalizedBalance(): Float = normalizedBalance
 
     /**
-     * Applies Stage 3 real-time Sound Mode & Tuning DSP (10-band Pre-EQ, 3-band MBC, Output Limiter,
-     * Virtualizer, and Global Mix fallback EQ/BassBoost if active) across Global Session `0` and all
-     * attached media sessions simultaneously while preserving Stage 2 Stereo Balance channel gains.
+     * Applies real-time Sound Mode & Tuning DSP (mode headroom inputGain, 12-band studio Pre-EQ,
+     * 3-band tight MBC, Output Limiter, and guarded Virtualizer — legacy BassBoost strictly `0`)
+     * across all attached media sessions while preserving Stage 2 Stereo Balance channel gains.
+     *
+     * Smoothly ramps parameter transitions over ~220 ms on manual mode switches for zero clicks,
+     * pops, or loudness jolts.
      */
     fun applySoundTuning(
         soundMode: SoundMode,
@@ -273,42 +290,91 @@ class AuraAudioEngine private constructor() {
                 subBassPercent = subBassPercent,
                 surroundPercent = surroundPercent,
                 vocalPercent = vocalPercent,
-                aiAdaptiveBlend = aiAdaptiveBlend
+                aiScene = activeAiScene
             )
             val modeChanged = lastLoggedMode != soundMode
+            val hadPreviousMode = lastLoggedMode != null
             lastLoggedMode = soundMode
+            val startProfile = appliedProfile
             activeProfile = resolved
-            if (!dspProcessingEnabled) return
+            if (!dspProcessingEnabled) {
+                appliedProfile = resolved
+                return
+            }
             ensureGlobalSessionIfAllowedLocked()
-            applyStateToAllSessionsLocked()
+            if (modeChanged && hadPreviousMode && sessionsRegistry.size() > 0) {
+                startSmoothProfileRampLocked(
+                    from = startProfile,
+                    to = resolved,
+                    durationMs = AuraDspTuning.MANUAL_MODE_RAMP_DURATION_MS,
+                    stepIntervalMs = MANUAL_RAMP_STEP_MS
+                )
+            } else {
+                rampJob?.cancel()
+                rampJob = null
+                appliedProfile = resolved
+                applyStateToAllSessionsLocked(resolved)
+            }
             if (modeChanged) {
+                val sceneSuffix = resolved.aiScene?.let { " [${it.displayName}]" }.orEmpty()
                 AuraDiagnosticsLog.info(
                     "DSP",
-                    "Applied ${soundMode.name} across ${sessionsRegistry.size()} session(s) (virt=${resolved.virtualizerStrength})"
+                    "Applied ${soundMode.name}$sceneSuffix across ${sessionsRegistry.size()} session(s) (in=${resolved.inputGainDb}dB, virt=${resolved.virtualizerStrength})"
                 )
             }
         }
     }
 
     /**
-     * Zero-click live update from [AiAdaptiveSpectrumAnalyzer] steering AI Adaptive smoothly
-     * between Speech/Gaming Focus (`0.0f`) and Music/Media Richness (`1.0f`) in-place.
+     * Smooth ~500 ms crossfade update driven by offline Google YAMNet [AiAdaptiveSpectrumAnalyzer]
+     * whenever the detected audio scene transitions after EMA + hysteresis hold.
      */
-    fun updateAiAdaptiveBlend(musicBlend: Float) {
-        val clamped = musicBlend.coerceIn(0f, 1f)
+    fun updateAiAdaptiveScene(scene: AiAudioScene) {
         synchronized(lifecycleLock) {
+            if (activeAiScene == scene && activeProfile.aiScene == scene) return
+            activeAiScene = scene
             if (!dspProcessingEnabled) return
             if (activeProfile.soundMode != SoundMode.AI_ADAPTIVE) return
-            if (abs(clamped - aiAdaptiveBlend) < AI_BLEND_MIN_DELTA) return
-            aiAdaptiveBlend = clamped
-            activeProfile = AuraDspTuning.resolveProfile(
-                soundMode = SoundMode.AI_ADAPTIVE,
-                subBassPercent = lastSubBassPercent,
-                surroundPercent = lastSurroundPercent,
-                vocalPercent = lastVocalPercent,
-                aiAdaptiveBlend = clamped
-            )
-            applyStateToAllSessionsLocked()
+            val startProfile = appliedProfile
+            val target = AuraDspTuning.resolveAiSceneProfile(scene)
+            activeProfile = target
+            if (sessionsRegistry.size() > 0) {
+                startSmoothProfileRampLocked(
+                    from = startProfile,
+                    to = target,
+                    durationMs = AuraDspTuning.AI_SCENE_RAMP_DURATION_MS,
+                    stepIntervalMs = AI_SCENE_RAMP_STEP_MS
+                )
+            } else {
+                appliedProfile = target
+            }
+        }
+    }
+
+    fun getActiveAiScene(): AiAudioScene = activeAiScene
+
+    private fun startSmoothProfileRampLocked(
+        from: AuraDspProfile,
+        to: AuraDspProfile,
+        durationMs: Long,
+        stepIntervalMs: Long
+    ) {
+        rampJob?.cancel()
+        val steps = (durationMs / stepIntervalMs).toInt().coerceIn(2, 30)
+        rampJob = rampScope.launch {
+            for (step in 1..steps) {
+                if (!isActive) return@launch
+                val fraction = step.toFloat() / steps.toFloat()
+                val interpolated = AuraDspTuning.interpolateProfile(from, to, fraction)
+                synchronized(lifecycleLock) {
+                    if (!dspProcessingEnabled) return@launch
+                    appliedProfile = interpolated
+                    applyStateToAllSessionsLocked(interpolated)
+                }
+                if (step < steps) {
+                    delay(stepIntervalMs)
+                }
+            }
         }
     }
 
@@ -351,7 +417,7 @@ class AuraAudioEngine private constructor() {
             }
             val holder = ensureSessionLocked(audioSessionId, packageName = packageName, source = source)
             if (holder != null) {
-                applyStateToHolder(holder)
+                applyStateToHolder(holder, appliedProfile)
             }
             return holder?.dynamicsProcessing != null
         }
@@ -438,7 +504,7 @@ class AuraAudioEngine private constructor() {
         synchronized(lifecycleLock) {
             if (!dspProcessingEnabled) return
             verifyAndHealActiveSessionsLocked()
-            applyStateToAllSessionsLocked()
+            applyStateToAllSessionsLocked(appliedProfile)
         }
     }
 
@@ -515,6 +581,9 @@ class AuraAudioEngine private constructor() {
     fun reattachAllSessions() {
         synchronized(lifecycleLock) {
             if (!dspProcessingEnabled) return
+            rampJob?.cancel()
+            rampJob = null
+            appliedProfile = activeProfile
             val previousMeta = LinkedHashMap<Int, Pair<String?, SessionSource>>()
             if (!shouldSkipGlobalSession0Locked()) {
                 previousMeta[GLOBAL_OUTPUT_MIX_SESSION] = null to SessionSource.GLOBAL_MIX
@@ -726,7 +795,7 @@ class AuraAudioEngine private constructor() {
         val (dp, dpCreateErr) = createDynamicsProcessingWithPriority(audioSessionId, logOnFailure = !isGlobal)
         var dpApplyErr: String? = dpCreateErr
         val dpApplied = if (dp != null) {
-            val (ok, err) = initializeNewDynamicsProcessing(dp, normalizedBalance)
+            val (ok, err) = initializeNewDynamicsProcessing(dp, activeProfile, normalizedBalance)
             if (err != null) dpApplyErr = err
             ok
         } else {
@@ -747,6 +816,10 @@ class AuraAudioEngine private constructor() {
                 lastGlobalDpError = null
                 globalSession0OemBlocked = false
             }
+            val (initLeftDb, initRightDb) = AuraDspTuning.computePerChannelInputGainDb(
+                profileInputGainDb = activeProfile.inputGainDb,
+                normalizedBalance = normalizedBalance
+            )
             val createdHolder = SessionDspHolder(
                 audioSessionId = audioSessionId,
                 packageName = packageName,
@@ -754,11 +827,12 @@ class AuraAudioEngine private constructor() {
                 dynamicsProcessing = dp,
                 virtualizer = virt
             ).apply {
-                // Config constructor already applied initial 10-band Pre-EQ, 3-band MBC, and Limiter cleanly
+                // Config constructor already applied initial 12-band Pre-EQ, 3-band MBC, and Limiter cleanly
                 lastAppliedGainsDb = clampGainsCopy(activeProfile.preEqGainsDb)
                 lastAppliedMbcBands = activeProfile.mbcBands
                 lastAppliedLimiter = activeProfile.limiter
-                lastAppliedBalance = normalizedBalance
+                lastAppliedLeftInputGainDb = initLeftDb
+                lastAppliedRightInputGainDb = initRightDb
             }
             virt?.let {
                 applyVirtualizer(
@@ -785,10 +859,9 @@ class AuraAudioEngine private constructor() {
             }
             dp?.let { releaseDynamicsProcessingSafely(it) }
 
+            // Legacy BassBoost strictly disabled (0) across all modes — fallback uses Equalizer + Virtualizer only
             val fallbackEq = createEqualizerWithPriority(audioSessionId, logOnFailure = !isGlobal)
-            val fallbackBass = createBassBoostWithPriority(audioSessionId, logOnFailure = !isGlobal)
             val eqOk = fallbackEq?.let { applyFallbackEqualizer(it, activeProfile) } == true
-            fallbackBass?.let { applyFallbackBassBoost(it, activeProfile) }
 
             val fallbackHolder = SessionDspHolder(
                 audioSessionId = audioSessionId,
@@ -796,8 +869,7 @@ class AuraAudioEngine private constructor() {
                 source = source,
                 dynamicsProcessing = null,
                 virtualizer = virt,
-                fallbackEqualizer = fallbackEq,
-                fallbackBassBoost = fallbackBass
+                fallbackEqualizer = fallbackEq
             )
             virt?.let {
                 applyVirtualizer(
@@ -808,10 +880,10 @@ class AuraAudioEngine private constructor() {
                 )
             }
 
-            if (eqOk || fallbackBass != null) {
+            if (eqOk) {
                 AuraDiagnosticsLog.info(
                     "DSP",
-                    "Fallback active on session=$audioSessionId (EQ=$eqOk, BassBoost=${fallbackBass != null}, Virt=${virt != null})"
+                    "Fallback active on session=$audioSessionId (EQ=$eqOk, BassBoost=OFF, Virt=${virt != null})"
                 )
             } else if (isGlobal && isOemBlockedGlobalSessionError(failureReason)) {
                 globalSession0OemBlocked = true
@@ -849,22 +921,25 @@ class AuraAudioEngine private constructor() {
     }
 
     /**
-     * Applies current DSP profile & Stereo Balance IN-PLACE across all attached sessions without
-     * ever calling release() or recreating live DynamicsProcessing instances during mode/slider updates.
+     * Applies [profile] & Stereo Balance IN-PLACE across all attached sessions without ever
+     * calling release() or recreating live DynamicsProcessing instances during mode/scene ramps.
      */
-    private fun applyStateToAllSessionsLocked() {
+    private fun applyStateToAllSessionsLocked(profile: AuraDspProfile = appliedProfile) {
         for ((_, holder) in sessionsRegistry.entriesSnapshot()) {
-            applyStateToHolder(holder)
+            applyStateToHolder(holder, profile)
         }
     }
 
-    private fun applyStateToHolder(holder: SessionDspHolder): Boolean {
+    private fun applyStateToHolder(
+        holder: SessionDspHolder,
+        profile: AuraDspProfile = appliedProfile
+    ): Boolean {
         val isGlobal = holder.audioSessionId == GLOBAL_OUTPUT_MIX_SESSION
         val primaryOk = if (holder.dynamicsProcessing != null) {
             val (applied, err) = applyDynamicsProcessingInPlace(
                 holder = holder,
                 dp = holder.dynamicsProcessing,
-                profile = activeProfile,
+                profile = profile,
                 balance = normalizedBalance
             )
             if (isGlobal) {
@@ -879,15 +954,13 @@ class AuraAudioEngine private constructor() {
             }
             applied
         } else {
-            val eqOk = holder.fallbackEqualizer?.let { applyFallbackEqualizer(it, activeProfile) } ?: true
-            holder.fallbackBassBoost?.let { applyFallbackBassBoost(it, activeProfile) }
-            eqOk
+            holder.fallbackEqualizer?.let { applyFallbackEqualizer(it, profile) } ?: true
         }
         holder.virtualizer?.let {
             applyVirtualizer(
                 holder = holder,
                 virtualizer = it,
-                strength = activeProfile.virtualizerStrength,
+                strength = profile.virtualizerStrength,
                 recordActiveDiag = !isGlobal
             )
         }
@@ -920,15 +993,6 @@ class AuraAudioEngine private constructor() {
     ): Equalizer? {
         return createWithPriorityFallback("Equalizer(s=$audioSessionId)", logOnFailure) { priority ->
             Equalizer(priority, audioSessionId)
-        }.first
-    }
-
-    private fun createBassBoostWithPriority(
-        audioSessionId: Int,
-        logOnFailure: Boolean = true
-    ): BassBoost? {
-        return createWithPriorityFallback("BassBoost(s=$audioSessionId)", logOnFailure) { priority ->
-            BassBoost(priority, audioSessionId)
         }.first
     }
 
@@ -987,16 +1051,22 @@ class AuraAudioEngine private constructor() {
     }
 
     /**
-     * One-time activation of a freshly created [DynamicsProcessing] instance whose initial 10-band
-     * Pre-EQ and Limiter were already loaded via [buildSharedConfig].
+     * One-time activation of a freshly created [DynamicsProcessing] instance whose initial 12-band
+     * Pre-EQ, 3-band MBC, and Limiter were already loaded via [buildSharedConfig].
      */
     private fun initializeNewDynamicsProcessing(
         dp: DynamicsProcessing,
+        profile: AuraDspProfile,
         balance: Float
     ): Pair<Boolean, String?> {
         return try {
-            if (abs(balance) >= 0.001f) {
-                val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(balance)
+            val (leftDb, rightDb) = AuraDspTuning.computePerChannelInputGainDb(
+                profileInputGainDb = profile.inputGainDb,
+                normalizedBalance = balance
+            )
+            if (abs(leftDb - rightDb) < 0.001f) {
+                dp.setInputGainAllChannelsTo(leftDb)
+            } else {
                 dp.setInputGainbyChannel(CHANNEL_LEFT, leftDb)
                 dp.setInputGainbyChannel(CHANNEL_RIGHT, rightDb)
             }
@@ -1013,9 +1083,8 @@ class AuraAudioEngine private constructor() {
 
     /**
      * Zero-click live parameter update on an ALREADY-ATTACHED [DynamicsProcessing] instance.
-     * Updates only changed Pre-EQ bands via [DynamicsProcessing.setPreEqBandAllChannelsTo] and
-     * updates InputGain/Limiter only when changed — never calling setPreEqAllChannelsTo, never
-     * toggling Pre-EQ enable off/on, and never releasing/recreating the session.
+     * Updates combined headroom + Stereo Balance inputGain, changed 12-band Pre-EQ bands, changed
+     * 3-band MBC bands, and Limiter in-place without ever releasing or recreating the session.
      */
     private fun applyDynamicsProcessingInPlace(
         holder: SessionDspHolder,
@@ -1024,20 +1093,28 @@ class AuraAudioEngine private constructor() {
         balance: Float
     ): Pair<Boolean, String?> {
         return try {
-            // 1. Preserve Stage 2 Stereo Balance per-channel input gain (update only when changed)
-            val prevBalance = holder.lastAppliedBalance
-            if (prevBalance == null || abs(prevBalance - balance) >= 0.0005f) {
-                if (abs(balance) < 0.001f) {
-                    dp.setInputGainAllChannelsTo(0f)
+            // 1. Combined mode headroom inputGain + Stage 2 Stereo Balance per-channel gain
+            val (targetLeftDb, targetRightDb) = AuraDspTuning.computePerChannelInputGainDb(
+                profileInputGainDb = profile.inputGainDb,
+                normalizedBalance = balance
+            )
+            val prevL = holder.lastAppliedLeftInputGainDb
+            val prevR = holder.lastAppliedRightInputGainDb
+            if (prevL == null || prevR == null ||
+                abs(prevL - targetLeftDb) >= 0.01f ||
+                abs(prevR - targetRightDb) >= 0.01f
+            ) {
+                if (abs(targetLeftDb - targetRightDb) < 0.001f) {
+                    dp.setInputGainAllChannelsTo(targetLeftDb)
                 } else {
-                    val (leftDb, rightDb) = UtilityHelpers.calculateStereoBalanceGainsDb(balance)
-                    dp.setInputGainbyChannel(CHANNEL_LEFT, leftDb)
-                    dp.setInputGainbyChannel(CHANNEL_RIGHT, rightDb)
+                    dp.setInputGainbyChannel(CHANNEL_LEFT, targetLeftDb)
+                    dp.setInputGainbyChannel(CHANNEL_RIGHT, targetRightDb)
                 }
-                holder.lastAppliedBalance = balance
+                holder.lastAppliedLeftInputGainDb = targetLeftDb
+                holder.lastAppliedRightInputGainDb = targetRightDb
             }
 
-            // 2. Click-free in-place 10-band Pre-EQ gain updates (changed bands only)
+            // 2. Click-free in-place 12-band Pre-EQ gain updates (changed bands only)
             val targetGains = clampGainsCopy(profile.preEqGainsDb)
             val changedBands = computeChangedEqBandIndices(holder.lastAppliedGainsDb, targetGains)
             for (bandIdx in changedBands) {
@@ -1051,11 +1128,11 @@ class AuraAudioEngine private constructor() {
                 holder.lastAppliedGainsDb = targetGains
             }
 
-            // 3. Click-free in-place 3-band MBC updates (changed bands only; unity 1:1 in Natural)
+            // 3. Click-free in-place 3-band MBC updates (changed bands only)
             val targetMbcBands = profile.mbcBands
             val changedMbcBands = computeChangedMbcBandIndices(holder.lastAppliedMbcBands, targetMbcBands)
             for (bandIdx in changedMbcBands) {
-                val spec = targetMbcBands.getOrElse(bandIdx) { AuraDspTuning.UNITY_MBC_BANDS[bandIdx] }
+                val spec = targetMbcBands.getOrElse(bandIdx) { AuraDspTuning.NATURAL_MBC_BANDS[bandIdx] }
                 dp.setMbcBandAllChannelsTo(bandIdx, buildMbcBand(spec))
             }
             if (changedMbcBands.isNotEmpty() || holder.lastAppliedMbcBands == null) {
@@ -1116,27 +1193,6 @@ class AuraAudioEngine private constructor() {
         }
     }
 
-    private fun applyFallbackBassBoost(bassBoost: BassBoost, profile: AuraDspProfile) {
-        try {
-            val strength = AuraDspTuning.calculateFallbackBassBoostStrength(profile)
-            if (strength <= 0) {
-                bassBoost.enabled = false
-            } else {
-                if (bassBoost.strengthSupported) {
-                    bassBoost.setStrength(strength)
-                }
-                bassBoost.enabled = true
-                if (!bassBoost.enabled) {
-                    bassBoost.enabled = true
-                }
-            }
-        } catch (e: RuntimeException) {
-            AuraDiagnosticsLog.warn("FX", "Fallback BassBoost error: ${e.javaClass.simpleName}")
-        } catch (_: UnsupportedOperationException) {
-            // Gracefully ignore if BassBoost strength unsupported
-        }
-    }
-
     @Suppress("DEPRECATION")
     private fun applyVirtualizer(
         holder: SessionDspHolder,
@@ -1153,8 +1209,21 @@ class AuraAudioEngine private constructor() {
                     virtualizer.enabled = false
                 }
             } else {
-                if (prevStrength != clamped && virtualizer.strengthSupported) {
-                    virtualizer.setStrength(clamped.toShort())
+                if (prevStrength != clamped && safeAudioFxFlag { virtualizer.strengthSupported }) {
+                    // OEM-safe strength clamping fallback (handles devices with lower max virtualizer caps)
+                    var applied = false
+                    for (candidate in intArrayOf(clamped, minOf(clamped, 850), minOf(clamped, 700))) {
+                        try {
+                            virtualizer.setStrength(candidate.toShort())
+                            applied = true
+                            break
+                        } catch (_: IllegalArgumentException) {
+                            // Try safer lower ceiling
+                        }
+                    }
+                    if (!applied) {
+                        virtualizer.setStrength(minOf(clamped, 500).toShort())
+                    }
                 }
                 if (!currentlyEnabled) {
                     virtualizer.enabled = true
@@ -1178,7 +1247,7 @@ class AuraAudioEngine private constructor() {
     }
 
     private fun buildPreEqStage(profile: AuraDspProfile): DynamicsProcessing.Eq {
-        // Keep Pre-EQ permanently enabled (0 dB when flat) so mode switches never toggle stage enable
+        // Keep 12-band Pre-EQ permanently enabled so mode/scene ramps never toggle stage enable
         val eq = DynamicsProcessing.Eq(true, true, AuraDspTuning.EQ_BAND_COUNT)
         for (bandIdx in 0 until AuraDspTuning.EQ_BAND_COUNT) {
             val cutoffHz = AuraDspTuning.EQ_CUTOFF_FREQUENCIES_HZ[bandIdx]
@@ -1190,10 +1259,10 @@ class AuraAudioEngine private constructor() {
     }
 
     private fun buildMbcStage(profile: AuraDspProfile): DynamicsProcessing.Mbc {
-        // Keep MBC structurally enabled (1:1 unity in Natural) so mode transitions never toggle stage enable
+        // Keep 3-band MBC structurally enabled so mode/scene ramps update cleanly in-place
         val mbc = DynamicsProcessing.Mbc(true, true, AuraDspTuning.MBC_BAND_COUNT)
         for (bandIdx in 0 until AuraDspTuning.MBC_BAND_COUNT) {
-            val spec = profile.mbcBands.getOrElse(bandIdx) { AuraDspTuning.UNITY_MBC_BANDS[bandIdx] }
+            val spec = profile.mbcBands.getOrElse(bandIdx) { AuraDspTuning.NATURAL_MBC_BANDS[bandIdx] }
             mbc.setBand(bandIdx, buildMbcBand(spec))
         }
         return mbc
@@ -1257,18 +1326,6 @@ class AuraAudioEngine private constructor() {
                 // Ignore
             }
         }
-        holder.fallbackBassBoost?.let { bass ->
-            try {
-                bass.enabled = false
-            } catch (_: Exception) {
-                // Ignore
-            }
-            try {
-                bass.release()
-            } catch (_: Exception) {
-                // Ignore
-            }
-        }
         holder.virtualizer?.let { virt ->
             try {
                 virt.enabled = false
@@ -1296,7 +1353,8 @@ class AuraAudioEngine private constructor() {
         private const val STEREO_CHANNEL_COUNT = 2
         private const val CHANNEL_LEFT = 0
         private const val CHANNEL_RIGHT = 1
-        private const val AI_BLEND_MIN_DELTA = 0.03f
+        private const val MANUAL_RAMP_STEP_MS = 20L
+        private const val AI_SCENE_RAMP_STEP_MS = 25L
 
         // Prefer Int.MAX_VALUE to claim control over OEM global system audio effects on session 0
         private val EFFECT_PRIORITIES = intArrayOf(Int.MAX_VALUE, 1_000, 0)

@@ -84,8 +84,8 @@ class AuraAudioService : Service() {
     }
 
     private val aiSpectrumAnalyzer: AiAdaptiveSpectrumAnalyzer by lazy {
-        AiAdaptiveSpectrumAnalyzer(applicationContext) { blend ->
-            AuraAudioEngine.getInstance().updateAiAdaptiveBlend(blend)
+        AiAdaptiveSpectrumAnalyzer(applicationContext) { scene ->
+            AuraAudioEngine.getInstance().updateAiAdaptiveScene(scene)
         }
     }
 
@@ -141,6 +141,7 @@ class AuraAudioService : Service() {
             val isNowActive = snapshot.isNotEmpty()
             val justStarted = isNowActive && !wasPlaybackActive
             wasPlaybackActive = isNowActive
+            aiSpectrumAnalyzer.setPlaybackActive(isNowActive)
             if (justStarted) {
                 AuraDiagnosticsLog.info("PLAYBACK", "Active playback started (${snapshot.size} config(s))")
                 AuraAudioEngine.getInstance().onPlaybackStarted()
@@ -338,6 +339,7 @@ class AuraAudioService : Service() {
                     false
                 }
                 wasPlaybackActive = activePlaybackNow
+                aiSpectrumAnalyzer.setPlaybackActive(activePlaybackNow)
                 if (activePlaybackNow) {
                     engine.onPlaybackStarted()
                 }
