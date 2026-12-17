@@ -197,34 +197,49 @@ jobs:
           fi
           ls -lh "${MODEL_PATH}" || true
 
-      - name: Pre-build debug & androidTest APKs (includes x86_64 LiteRT for emulator)
+      - name: Pre-build debug & androidTest APKs sequentially (includes x86_64 LiteRT for emulator)
+        env:
+          PROFILE: ${{ matrix.name }}
         run: |
           set -o pipefail
-          if ! ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --console=plain 2>&1 | tee android_test_build.log; then
-            grep -E "^(e: |.*FAILED|.*Exception:|> Compilation error|> Task .* FAILED)" android_test_build.log | head -n 15 | while IFS= read -r line; do
-              echo "::error::${line}"
+          mkdir -p "qa_output/${PROFILE}"
+          if ! ./gradlew assembleDebug --no-daemon --console=plain 2>&1 | tee "qa_output/${PROFILE}/build_debug.log"; then
+            grep -E "(e: |^> |FAILURE:|Execution failed|Exception:|Error:)" "qa_output/${PROFILE}/build_debug.log" | tail -n 20 | while IFS= read -r line; do
+              echo "::error::[${PROFILE} debug] ${line}"
+            done
+            exit 1
+          fi
+          if ! ./gradlew assembleDebugAndroidTest --no-daemon --console=plain 2>&1 | tee "qa_output/${PROFILE}/build_android_test.log"; then
+            grep -E "(e: |^> |FAILURE:|Execution failed|Exception:|Error:|Manifest merger)" "qa_output/${PROFILE}/build_android_test.log" | tail -n 20 | while IFS= read -r line; do
+              echo "::error::[${PROFILE} androidTest] ${line}"
             done
             exit 1
           fi
 
-      - name: Prepare AVD display configuration script (${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
+      - name: Prepare bash AVD display & QA execution scripts (${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
         env:
-          LCD_WIDTH: ${{ matrix.width }}
-          LCD_HEIGHT: ${{ matrix.height }}
-          LCD_DENSITY: ${{ matrix.density }}
+          PROFILE: ${{ matrix.name }}
         run: |
+          mkdir -p "qa_output/${PROFILE}/screenshots" "qa_output/${PROFILE}/reports"
+
           cat <<'EOF' > /tmp/configure_avd_display.sh
           #!/usr/bin/env bash
-          set -euo pipefail
+          set -u
+          OUT_DIR="${GITHUB_WORKSPACE}/qa_output/${PROFILE}"
+          mkdir -p "${OUT_DIR}"
+          exec > >(tee -a "${OUT_DIR}/pre_launch.log") 2>&1
+
           AVD_ROOT="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
           CFG="${AVD_ROOT}/aurapod_qa.avd/config.ini"
           if [ ! -f "$CFG" ]; then
             CFG="$(find "$HOME/.android" -maxdepth 4 -name "config.ini" 2>/dev/null | head -n 1 || true)"
           fi
+          echo "pre-emulator-launch: PROFILE=${PROFILE}, LCD=${LCD_WIDTH}x${LCD_HEIGHT}@${LCD_DENSITY}, CFG=${CFG}"
           if [ -z "$CFG" ] || [ ! -f "$CFG" ]; then
             echo "WARN: AVD config.ini not found under $AVD_ROOT"
             exit 0
           fi
+
           python3 - "$CFG" "${LCD_WIDTH}" "${LCD_HEIGHT}" "${LCD_DENSITY}" <<'PY'
           import pathlib, sys
 
@@ -236,8 +251,6 @@ jobs:
               "hw.lcd.height": height,
               "hw.lcd.density": density,
               "skin.dynamic": "yes",
-              "skin.name": f"{width}x{height}",
-              "skin.path": "_no_skin",
               "hw.gpu.enabled": "yes",
               "hw.gpu.mode": "swiftshader_indirect",
           }
@@ -248,6 +261,8 @@ jobs:
           for line in lines:
               if "=" in line:
                   key = line.split("=", 1)[0].strip()
+                  if key in ("skin.name", "skin.path", "showDeviceFrame"):
+                      continue
                   if key in overrides:
                       out.append(f"{key}={overrides[key]}")
                       seen.add(key)
@@ -256,13 +271,170 @@ jobs:
           for key, val in overrides.items():
               if key not in seen:
                   out.append(f"{key}={val}")
+          out.append("showDeviceFrame=no")
 
           cfg_path.write_text("\n".join(out) + "\n", encoding="utf-8")
-          print(f"Configured {cfg_path}: {width}x{height} @ {density}dpi")
+          print(f"Updated {cfg_path}: {width}x{height} @ {density}dpi")
           PY
-          grep -E "^(hw\.lcd\.|skin\.|hw\.gpu\.)" "$CFG" || true
+          grep -E "^(hw\.lcd\.|skin\.|hw\.gpu\.|showDeviceFrame)" "$CFG" || true
           EOF
-          chmod +x /tmp/configure_avd_display.sh
+
+          cat <<'EOF' > /tmp/run_emulator_qa.sh
+          #!/usr/bin/env bash
+          set -u
+          OUT_DIR="${GITHUB_WORKSPACE}/qa_output/${PROFILE}"
+          SHOTS_DIR="${OUT_DIR}/screenshots"
+          REPORTS_DIR="${OUT_DIR}/reports"
+          mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
+          exec > >(tee -a "${OUT_DIR}/qa_runner.log") 2>&1
+
+          echo "=== Unlocking device & verifying display geometry (${PROFILE}) ==="
+          adb wait-for-device
+          adb shell input keyevent 82 || true
+          adb shell wm dismiss-keyguard || true
+          adb shell settings put global stay_on_while_plugged_in 3 || true
+          adb shell settings put system screen_off_timeout 600000 || true
+          adb shell settings put secure immersive_mode_confirmations confirmed || true
+
+          CURRENT_WM_SIZE="$(adb shell wm size | tr -d '\r')"
+          CURRENT_WM_DENSITY="$(adb shell wm density | tr -d '\r')"
+          echo "Initial ${CURRENT_WM_SIZE} | ${CURRENT_WM_DENSITY}"
+          if ! echo "${CURRENT_WM_SIZE}" | grep -q "${LCD_WIDTH}x${LCD_HEIGHT}"; then
+            adb shell wm size "${LCD_WIDTH}x${LCD_HEIGHT}" || true
+          fi
+          if ! echo "${CURRENT_WM_DENSITY}" | grep -q "${LCD_DENSITY}"; then
+            adb shell wm density "${LCD_DENSITY}" || true
+          fi
+          sleep 2
+          adb shell wm size
+          adb shell wm density
+
+          echo "=== Installing debug + androidTest APKs & granting OS permissions ==="
+          ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain
+          INSTALL_EXIT=$?
+          if [ "${INSTALL_EXIT}" -ne 0 ]; then
+            echo "::error::[${PROFILE}] installDebug/installDebugAndroidTest failed (exit=${INSTALL_EXIT})"
+            exit "${INSTALL_EXIT}"
+          fi
+          adb shell pm grant com.aurades.app android.permission.BLUETOOTH_CONNECT || true
+          adb shell pm grant com.aurades.app android.permission.BLUETOOTH_SCAN || true
+          adb shell pm grant com.aurades.app android.permission.POST_NOTIFICATIONS || true
+          adb shell pm grant com.aurades.app android.permission.RECORD_AUDIO || true
+          adb shell dumpsys deviceidle whitelist +com.aurades.app || true
+          adb shell appops set com.aurades.app RUN_IN_BACKGROUND allow || true
+
+          REMOTE_MP4="/sdcard/aurapod_qa_${PROFILE}.mp4"
+          adb shell rm -f "${REMOTE_MP4}" || true
+          adb logcat -c || true
+
+          echo "=== Starting background MP4 screen recording (${RECORD_SIZE}, max 180s) ==="
+          adb shell screenrecord --bit-rate 4000000 --size "${RECORD_SIZE}" --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
+          RECORD_PID=$!
+          sleep 2
+
+          if ! kill -0 "${RECORD_PID}" 2>/dev/null; then
+            echo "WARN: screenrecord with --size ${RECORD_SIZE} exited early; retrying with native size..."
+            cat "${OUT_DIR}/screenrecord.log" || true
+            adb shell screenrecord --bit-rate 4000000 --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
+            RECORD_PID=$!
+            sleep 2
+          fi
+
+          echo "=== Running AuraPodFullQaTest on ${PROFILE} ==="
+          set +e
+          set -o pipefail
+          ./gradlew connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
+            --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_qa.log"
+          TEST_EXIT_CODE=$?
+          set +o pipefail
+          set -e
+
+          if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
+            grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element '|INSTRUMENTATION_STATUS: stack=)" "${OUT_DIR}/gradle_qa.log" | head -n 20 | while IFS= read -r line; do
+              echo "::error::[${PROFILE}] ${line}"
+            done
+          fi
+
+          echo "=== Stopping MP4 recording cleanly with SIGINT ==="
+          adb shell pkill -2 screenrecord || true
+          kill -2 "${RECORD_PID}" 2>/dev/null || true
+          wait "${RECORD_PID}" 2>/dev/null || true
+          sleep 3
+
+          echo "=== Pulling finalized MP4 video & full-resolution PNG screenshots ==="
+          adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
+          python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
+          import pathlib, sys
+          mp4 = pathlib.Path(sys.argv[1])
+          if not mp4.exists():
+              print(f"WARN: MP4 missing at {mp4}")
+          else:
+              data = mp4.read_bytes()
+              has_ftyp = b"ftyp" in data[:64]
+              has_moov = b"moov" in data
+              print(f"MP4 verified: {mp4.name} ({len(data)} bytes, ftyp={has_ftyp}, moov={has_moov})")
+          PY
+
+          DEVICE_SHOTS_DIR="/sdcard/Android/data/com.aurades.app/files/aurapod_qa"
+          adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
+
+          FHD_EXIT_CODE=0
+          if [ "${PROFILE}" = "vivo-y21d-size" ]; then
+            echo "=== Post-video sanity check: 1080x2400 @ 420 dpi (keeping primary 720x1608 video spotless) ==="
+            reset_wm_display() {
+              adb shell wm size reset || true
+              adb shell wm density reset || true
+            }
+            trap reset_wm_display EXIT
+            adb shell wm size 1080x2400 || true
+            adb shell wm density 420 || true
+            sleep 2
+            set +e
+            set -o pipefail
+            ./gradlew connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.FhdPlusSanityQaTest \
+              --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_fhd_sanity.log"
+            FHD_EXIT_CODE=$?
+            set +o pipefail
+            set -e
+            if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
+              grep -E "(AssertionError|Exception|FAILED|Expected UI text|Element ')" "${OUT_DIR}/gradle_fhd_sanity.log" | head -n 15 | while IFS= read -r line; do
+                echo "::error::[${PROFILE} FHD+] ${line}"
+              done
+            fi
+            adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
+            adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
+            reset_wm_display
+            trap - EXIT
+          fi
+
+          echo "=== Capturing logcat & AndroidJUnit HTML/XML reports ==="
+          adb logcat -d > "${OUT_DIR}/logcat.txt" || true
+          if [ -d "app/build/reports/androidTests" ]; then
+            cp -r app/build/reports/androidTests/* "${REPORTS_DIR}/" || true
+          fi
+          if [ -d "app/build/outputs/androidTest-results" ]; then
+            mkdir -p "${REPORTS_DIR}/xml"
+            cp -r app/build/outputs/androidTest-results/* "${REPORTS_DIR}/xml/" || true
+          fi
+
+          echo "=== QA Output Summary (${PROFILE}) ==="
+          ls -lh "${OUT_DIR}" || true
+          echo "=== Screenshots (${PROFILE}) ==="
+          ls -lh "${SHOTS_DIR}" || true
+
+          if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
+            echo "::error::AuraPodFullQaTest failed on ${PROFILE} (exit=${TEST_EXIT_CODE})"
+            exit "${TEST_EXIT_CODE}"
+          fi
+          if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
+            echo "::error::FhdPlusSanityQaTest failed on ${PROFILE} (exit=${FHD_EXIT_CODE})"
+            exit "${FHD_EXIT_CODE}"
+          fi
+          EOF
+
+          chmod +x /tmp/configure_avd_display.sh /tmp/run_emulator_qa.sh
 
       - name: Run Android Emulator QA, Capture Screenshots & Record MP4 Video
         uses: reactivecircus/android-emulator-runner@v2
@@ -276,153 +448,17 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
+          profile: pixel_6
           avd-name: aurapod_qa
           force-avd-creation: true
-          ram-size: 4096M
+          cores: 2
+          ram-size: 3072M
           heap-size: 512M
           disk-size: 4096M
           disable-animations: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          pre-emulator-launch-script: /tmp/configure_avd_display.sh
-          script: |
-            set -u
-            OUT_DIR="qa_output/${PROFILE}"
-            SHOTS_DIR="${OUT_DIR}/screenshots"
-            REPORTS_DIR="${OUT_DIR}/reports"
-            mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
-
-            echo "=== Unlocking device & verifying display geometry ==="
-            adb wait-for-device
-            adb shell input keyevent 82 || true
-            adb shell wm dismiss-keyguard || true
-            adb shell settings put global stay_on_while_plugged_in 3 || true
-            adb shell settings put system screen_off_timeout 600000 || true
-            adb shell settings put secure immersive_mode_confirmations confirmed || true
-
-            # Confirm actual display matches requested profile; enforce cleanly if AVD skin ignored it
-            CURRENT_WM_SIZE="$(adb shell wm size | tr -d '\r')"
-            CURRENT_WM_DENSITY="$(adb shell wm density | tr -d '\r')"
-            echo "Initial ${CURRENT_WM_SIZE} | ${CURRENT_WM_DENSITY}"
-            if ! echo "${CURRENT_WM_SIZE}" | grep -q "${LCD_WIDTH}x${LCD_HEIGHT}"; then
-              adb shell wm size "${LCD_WIDTH}x${LCD_HEIGHT}" || true
-            fi
-            if ! echo "${CURRENT_WM_DENSITY}" | grep -q "${LCD_DENSITY}"; then
-              adb shell wm density "${LCD_DENSITY}" || true
-            fi
-            sleep 2
-            adb shell wm size
-            adb shell wm density
-
-            echo "=== Pre-installing debug + androidTest APKs & granting permissions ==="
-            ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain
-            adb shell pm grant com.aurades.app android.permission.BLUETOOTH_CONNECT || true
-            adb shell pm grant com.aurades.app android.permission.BLUETOOTH_SCAN || true
-            adb shell pm grant com.aurades.app android.permission.POST_NOTIFICATIONS || true
-            adb shell pm grant com.aurades.app android.permission.RECORD_AUDIO || true
-            adb shell dumpsys deviceidle whitelist +com.aurades.app || true
-            adb shell appops set com.aurades.app RUN_IN_BACKGROUND allow || true
-
-            REMOTE_MP4="/sdcard/aurapod_qa_${PROFILE}.mp4"
-            adb shell rm -f "${REMOTE_MP4}" || true
-            adb logcat -c || true
-
-            echo "=== Starting background MP4 screen recording (${RECORD_SIZE}, max 180s) ==="
-            adb shell screenrecord --bit-rate 4000000 --size "${RECORD_SIZE}" --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
-            RECORD_PID=$!
-            sleep 2
-
-            # Verify screenrecord stayed alive; if custom size rejected by MediaCodec, retry with default size
-            if ! kill -0 "${RECORD_PID}" 2>/dev/null; then
-              echo "WARN: screenrecord with --size ${RECORD_SIZE} exited early; retrying with native size..."
-              cat "${OUT_DIR}/screenrecord.log" || true
-              adb shell screenrecord --bit-rate 4000000 --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
-              RECORD_PID=$!
-              sleep 2
-            fi
-
-            echo "=== Running AuraPodFullQaTest on ${PROFILE} ==="
-            set +e
-            set -o pipefail
-            ./gradlew connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
-              --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_qa.log"
-            TEST_EXIT_CODE=$?
-            set +o pipefail
-            set -e
-            if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
-              grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element ')" "${OUT_DIR}/gradle_qa.log" | head -n 15 | while IFS= read -r line; do
-                echo "::error::[${PROFILE}] ${line}"
-              done
-            fi
-
-            echo "=== Stopping MP4 recording cleanly with SIGINT ==="
-            adb shell pkill -2 screenrecord || true
-            kill -2 "${RECORD_PID}" 2>/dev/null || true
-            wait "${RECORD_PID}" 2>/dev/null || true
-            sleep 3
-
-            echo "=== Pulling finalized MP4 video & full-resolution PNG screenshots ==="
-            adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
-            python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
-            import pathlib, sys
-            mp4 = pathlib.Path(sys.argv[1])
-            if not mp4.exists():
-                print(f"WARN: MP4 missing at {mp4}")
-            else:
-                data = mp4.read_bytes()
-                has_ftyp = b"ftyp" in data[:64]
-                has_moov = b"moov" in data
-                print(f"MP4 verified: {mp4.name} ({len(data)} bytes, ftyp={has_ftyp}, moov={has_moov})")
-            PY
-            DEVICE_SHOTS_DIR="/sdcard/Android/data/com.aurades.app/files/aurapod_qa"
-            adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
-
-            FHD_EXIT_CODE=0
-            if [ "${PROFILE}" = "vivo-y21d-size" ]; then
-              echo "=== Post-video sanity check: 1080x2400 @ 420 dpi (keeping primary 720x1608 video spotless) ==="
-              reset_wm_display() {
-                adb shell wm size reset || true
-                adb shell wm density reset || true
-              }
-              trap reset_wm_display EXIT
-              adb shell wm size 1080x2400 || true
-              adb shell wm density 420 || true
-              sleep 2
-              set +e
-              ./gradlew connectedDebugAndroidTest \
-                -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.FhdPlusSanityQaTest \
-                --no-daemon --console=plain
-              FHD_EXIT_CODE=$?
-              set -e
-              adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
-              adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
-              reset_wm_display
-              trap - EXIT
-            fi
-
-            echo "=== Capturing logcat & AndroidJUnit HTML/XML reports ==="
-            adb logcat -d > "${OUT_DIR}/logcat.txt" || true
-            if [ -d "app/build/reports/androidTests" ]; then
-              cp -r app/build/reports/androidTests/* "${REPORTS_DIR}/" || true
-            fi
-            if [ -d "app/build/outputs/androidTest-results" ]; then
-              mkdir -p "${REPORTS_DIR}/xml"
-              cp -r app/build/outputs/androidTest-results/* "${REPORTS_DIR}/xml/" || true
-            fi
-
-            echo "=== QA Output Summary (${PROFILE}) ==="
-            ls -lh "${OUT_DIR}" || true
-            echo "=== Screenshots (${PROFILE}) ==="
-            ls -lh "${SHOTS_DIR}" || true
-
-            if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
-              echo "::error::AuraPodFullQaTest failed on ${PROFILE} (exit=${TEST_EXIT_CODE})"
-              exit "${TEST_EXIT_CODE}"
-            fi
-            if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
-              echo "::error::FhdPlusSanityQaTest failed on ${PROFILE} (exit=${FHD_EXIT_CODE})"
-              exit "${FHD_EXIT_CODE}"
-            fi
+          pre-emulator-launch-script: bash /tmp/configure_avd_display.sh
+          script: bash /tmp/run_emulator_qa.sh
 
       - name: Upload visual QA artifact (aurapod-qa-${{ matrix.name }})
         if: always()
