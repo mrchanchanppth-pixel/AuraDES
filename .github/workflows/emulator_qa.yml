@@ -198,7 +198,14 @@ jobs:
           ls -lh "${MODEL_PATH}" || true
 
       - name: Pre-build debug & androidTest APKs (includes x86_64 LiteRT for emulator)
-        run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --console=plain
+        run: |
+          set -o pipefail
+          if ! ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --console=plain 2>&1 | tee android_test_build.log; then
+            grep -E "^(e: |.*FAILED|.*Exception:|> Compilation error|> Task .* FAILED)" android_test_build.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Prepare AVD display configuration script (${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
         env:
@@ -335,11 +342,18 @@ jobs:
 
             echo "=== Running AuraPodFullQaTest on ${PROFILE} ==="
             set +e
+            set -o pipefail
             ./gradlew connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
-              --no-daemon --console=plain
+              --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_qa.log"
             TEST_EXIT_CODE=$?
+            set +o pipefail
             set -e
+            if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
+              grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element ')" "${OUT_DIR}/gradle_qa.log" | head -n 15 | while IFS= read -r line; do
+                echo "::error::[${PROFILE}] ${line}"
+              done
+            fi
 
             echo "=== Stopping MP4 recording cleanly with SIGINT ==="
             adb shell pkill -2 screenrecord || true
