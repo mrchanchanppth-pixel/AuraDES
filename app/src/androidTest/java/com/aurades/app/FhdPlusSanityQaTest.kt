@@ -31,6 +31,7 @@ class FhdPlusSanityQaTest {
 
     @Before
     fun setUp() {
+        QaScreenshotHelper.configureFastUiAutomator()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         device = UiDevice.getInstance(instrumentation)
         targetContext = instrumentation.targetContext
@@ -66,15 +67,20 @@ class FhdPlusSanityQaTest {
         )
 
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        SystemClock.sleep(1_600L)
-        QaScreenshotHelper.dismissSystemDialogsIfAny(device)
-
-        QaScreenshotHelper.waitForText(device, "Continue to AuraPod", timeoutMs = 2_500L)?.let { btn ->
-            btn.click()
-            SystemClock.sleep(800L)
+        val deadline = SystemClock.uptimeMillis() + 18_000L
+        while (SystemClock.uptimeMillis() < deadline) {
+            QaScreenshotHelper.dismissSystemDialogsIfAny(device)
+            if (device.findObject(androidx.test.uiautomator.By.text("Open Sound Controls")) != null) {
+                break
+            }
+            device.findObject(androidx.test.uiautomator.By.text("Continue to AuraPod"))?.let { btn ->
+                btn.click()
+                SystemClock.sleep(800L)
+            }
+            SystemClock.sleep(250L)
         }
 
-        val openControls = QaScreenshotHelper.requireText(device, "Open Sound Controls", timeoutMs = 8_000L)
+        val openControls = QaScreenshotHelper.requireText(device, "Open Sound Controls", timeoutMs = 10_000L)
         QaScreenshotHelper.assertBoundsInsideScreen(device, openControls, "Open Sound Controls (1080x2400)")
         openControls.click()
         SystemClock.sleep(1_100L)

@@ -7,13 +7,15 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.Until
+import com.aurades.app.ui.screens.CorePermissionChecker
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import java.io.File
 import java.io.FileInputStream
+import java.util.regex.Pattern
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -41,6 +43,18 @@ object QaScreenshotHelper {
         }
     }
 
+    fun configureFastUiAutomator() {
+        // AuraPod Pro runs continuous 60fps 3D rememberInfiniteTransition animations on screen.
+        // Setting waitForIdleTimeout = 0L prevents UIAutomator from stalling 10s on every
+        // findObject/click/swipe/pressBack while keeping all real-time 3D animations live in video.
+        Configurator.getInstance().apply {
+            waitForIdleTimeout = 0L
+            waitForSelectorTimeout = 500L
+            actionAcknowledgmentTimeout = 250L
+            scrollAcknowledgmentTimeout = 200L
+        }
+    }
+
     fun prepareEmulatorPermissionsAndBattery(
         instrumentation: Instrumentation,
         packageName: String
@@ -56,6 +70,13 @@ object QaScreenshotHelper {
         commands.forEach { cmd ->
             runShellCommandSafely(instrumentation, cmd)
         }
+        val ctx = instrumentation.targetContext
+        Log.i(
+            TAG,
+            "Core OS grants after setup: bt=${CorePermissionChecker.hasBluetoothPermissions(ctx)}, " +
+                "notif=${CorePermissionChecker.hasNotificationPermission(ctx)}, " +
+                "battery=${CorePermissionChecker.isBatteryUnrestricted(ctx)}"
+        )
     }
 
     fun runShellCommandSafely(instrumentation: Instrumentation, command: String): String {
@@ -91,12 +112,29 @@ object QaScreenshotHelper {
         return outFile
     }
 
+    fun visibleTextsSummary(device: UiDevice, limit: Int = 18): String {
+        return try {
+            device.findObjects(By.text(Pattern.compile(".+")))
+                .mapNotNull { it.text?.trim()?.takeIf(String::isNotEmpty) }
+                .distinct()
+                .take(limit)
+                .joinToString(" | ")
+        } catch (_: Throwable) {
+            "<unavailable>"
+        }
+    }
+
     fun waitForText(
         device: UiDevice,
         text: String,
         timeoutMs: Long = 8_000L
     ): UiObject2? {
-        return device.wait(Until.findObject(By.text(text)), timeoutMs)
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            device.findObject(By.text(text))?.let { return it }
+            SystemClock.sleep(150L)
+        }
+        return device.findObject(By.text(text))
     }
 
     fun waitForTextContains(
@@ -104,18 +142,24 @@ object QaScreenshotHelper {
         substring: String,
         timeoutMs: Long = 8_000L
     ): UiObject2? {
-        return device.wait(Until.findObject(By.textContains(substring)), timeoutMs)
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            device.findObject(By.textContains(substring))?.let { return it }
+            SystemClock.sleep(150L)
+        }
+        return device.findObject(By.textContains(substring))
     }
 
     fun requireText(
         device: UiDevice,
         text: String,
-        timeoutMs: Long = 8_000L
+        timeoutMs: Long = 10_000L
     ): UiObject2 {
         dismissSystemDialogsIfAny(device)
         val obj = waitForText(device, text, timeoutMs)
         assertNotNull(
-            "Expected UI text '$text' was not found within ${timeoutMs}ms (screen ${device.displayWidth}x${device.displayHeight})",
+            "Expected UI text '$text' was not found within ${timeoutMs}ms " +
+                "(screen ${device.displayWidth}x${device.displayHeight}, visible=[${visibleTextsSummary(device)}])",
             obj
         )
         return obj!!
@@ -124,12 +168,19 @@ object QaScreenshotHelper {
     fun requireDesc(
         device: UiDevice,
         contentDescription: String,
-        timeoutMs: Long = 8_000L
+        timeoutMs: Long = 10_000L
     ): UiObject2 {
         dismissSystemDialogsIfAny(device)
-        val obj = device.wait(Until.findObject(By.desc(contentDescription)), timeoutMs)
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var obj: UiObject2? = null
+        while (SystemClock.uptimeMillis() < deadline) {
+            obj = device.findObject(By.desc(contentDescription))
+            if (obj != null) break
+            SystemClock.sleep(150L)
+        }
         assertNotNull(
-            "Expected contentDescription '$contentDescription' was not found within ${timeoutMs}ms",
+            "Expected contentDescription '$contentDescription' was not found within ${timeoutMs}ms " +
+                "(visible=[${visibleTextsSummary(device)}])",
             obj
         )
         return obj!!

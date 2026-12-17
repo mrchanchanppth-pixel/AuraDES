@@ -49,6 +49,7 @@ class AuraPodFullQaTest {
 
     @Before
     fun setUp() {
+        QaScreenshotHelper.configureFastUiAutomator()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         device = UiDevice.getInstance(instrumentation)
         targetContext = instrumentation.targetContext
@@ -97,24 +98,47 @@ class AuraPodFullQaTest {
 
         // 0. Cold Launch -> Splash (~1.05s) -> Strict Permission Gate (if first run) -> Disconnected Home
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        SystemClock.sleep(1_600L)
-        QaScreenshotHelper.dismissSystemDialogsIfAny(device)
 
-        val continueGateButton = QaScreenshotHelper.waitForText(
-            device = device,
-            text = "Continue to AuraPod",
-            timeoutMs = 3_500L
-        )
-        if (continueGateButton != null) {
-            QaScreenshotHelper.assertBoundsInsideScreen(device, continueGateButton, "Continue to AuraPod")
-            QaScreenshotHelper.takeScreenshot(device, targetContext, "00_onboarding_gate.png")
-            SystemClock.sleep(900L)
-            continueGateButton.click()
-            SystemClock.sleep(900L)
+        // Deterministically wait for splash cross-fade to settle on either OnboardingScreen or ScanningScreen
+        val launchDeadline = SystemClock.uptimeMillis() + 22_000L
+        var handledOnboarding = false
+        while (SystemClock.uptimeMillis() < launchDeadline) {
+            QaScreenshotHelper.dismissSystemDialogsIfAny(device)
+
+            if (device.findObject(androidx.test.uiautomator.By.text("No Headphones Connected")) != null) {
+                break
+            }
+
+            val continueBtn = device.findObject(androidx.test.uiautomator.By.text("Continue to AuraPod"))
+            if (continueBtn != null) {
+                QaScreenshotHelper.assertBoundsInsideScreen(device, continueBtn, "Continue to AuraPod")
+                if (!handledOnboarding) {
+                    SystemClock.sleep(500L)
+                    QaScreenshotHelper.takeScreenshot(device, targetContext, "00_onboarding_gate.png")
+                    handledOnboarding = true
+                }
+                continueBtn.click()
+                SystemClock.sleep(900L)
+                break
+            }
+
+            // If OS permission/battery grant hadn't propagated yet when Activity created, refresh grants cleanly
+            if (device.findObject(androidx.test.uiautomator.By.text("Allow & Enable")) != null) {
+                Log.w(TAG, "Onboarding showed 'Allow & Enable' — re-applying shell OS grants and waiting...")
+                QaScreenshotHelper.prepareEmulatorPermissionsAndBattery(
+                    instrumentation = InstrumentationRegistry.getInstrumentation(),
+                    packageName = targetContext.packageName
+                )
+                scenario?.recreate()
+                SystemClock.sleep(1_400L)
+                continue
+            }
+
+            SystemClock.sleep(250L)
         }
 
         // 1. Disconnected Launch Verification
-        val noHeadphonesTitle = QaScreenshotHelper.requireText(device, "No Headphones Connected", timeoutMs = 8_000L)
+        val noHeadphonesTitle = QaScreenshotHelper.requireText(device, "No Headphones Connected", timeoutMs = 12_000L)
         QaScreenshotHelper.assertBoundsInsideScreen(device, noHeadphonesTitle, "No Headphones Connected")
         QaScreenshotHelper.requireText(device, "Scanning for devices...", timeoutMs = 5_000L)
 
