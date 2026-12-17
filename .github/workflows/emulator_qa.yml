@@ -254,7 +254,7 @@ jobs:
               "hw.lcd.density": density,
               "skin.dynamic": "yes",
               "hw.gpu.enabled": "yes",
-              "hw.gpu.mode": "swiftshader",
+              "hw.gpu.mode": "swiftshader_indirect",
           }
 
           lines = cfg_path.read_text(encoding="utf-8").splitlines()
@@ -280,6 +280,48 @@ jobs:
           PY
           grep -E "^(hw\.lcd\.|skin\.|hw\.gpu\.|showDeviceFrame)" "$CFG" >> "${OUT_DIR}/pre_launch.log" || true
           EOF
+
+          cat <<'EOF' > /tmp/record_frames.py
+          #!/usr/bin/env python3
+          import pathlib, subprocess, sys, time
+
+          frames_dir = pathlib.Path(sys.argv[1])
+          stop_flag = pathlib.Path(sys.argv[2])
+          frames_dir.mkdir(parents=True, exist_ok=True)
+          timestamps = []
+          idx = 0
+          t0 = time.monotonic()
+
+          while not stop_flag.exists() and (time.monotonic() - t0) < 185.0:
+              frame_path = frames_dir / f"frame_{idx:05d}.png"
+              ts = time.monotonic()
+              try:
+                  res = subprocess.run(
+                      ["adb", "exec-out", "screencap", "-p"],
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.DEVNULL,
+                      timeout=5,
+                      check=False,
+                  )
+                  if res.returncode == 0 and res.stdout.startswith(b"\x89PNG"):
+                      frame_path.write_bytes(res.stdout)
+                      timestamps.append((frame_path.name, ts))
+                      idx += 1
+              except Exception:
+                  pass
+              time.sleep(0.18)
+
+          if timestamps:
+              lines = ["ffconcat version 1.0"]
+              for i, (name, ts) in enumerate(timestamps):
+                  dt = max(0.08, min(3.0, timestamps[i + 1][1] - ts)) if i + 1 < len(timestamps) else 0.8
+                  lines.append(f"file '{name}'")
+                  lines.append(f"duration {dt:.3f}")
+              lines.append(f"file '{timestamps[-1][0]}'")
+              (frames_dir / "frames.ffconcat").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(f"Captured {len(timestamps)} real-time video frames in {time.monotonic() - t0:.1f}s", flush=True)
+          EOF
+          chmod +x /tmp/record_frames.py
 
           cat <<'EOF' > /tmp/run_emulator_qa.sh
           #!/usr/bin/env bash
@@ -336,31 +378,17 @@ jobs:
 
           timeout -k 5 15 adb logcat -c || true
 
-          echo "=== [3/7] Starting host-side QEMU screen recording (20fps, max 180s) & live QA log stream ==="
-          adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E DEBUG:F libc:F *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
+          echo "=== [3/7] Starting real-time host screencap->MP4 recorder & line-buffered QA log stream ==="
+          stdbuf -oL adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E DEBUG:F libc:F *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
           LOGCAT_PID=$!
 
-          RAW_WEBM="${OUT_DIR}/aurapod_qa_${PROFILE}.webm"
           FRAMES_DIR="${OUT_DIR}/_frames"
-          rm -f "${RAW_WEBM}"
-          REC_MODE="emu"
-          EMU_REC_OUT="$(timeout -k 5 15 adb emu screenrecord start --time-limit 180 --fps 20 --bit-rate 2500000 "${RAW_WEBM}" 2>&1 || true)"
-          echo "adb emu screenrecord start => ${EMU_REC_OUT}"
-          if echo "${EMU_REC_OUT}" | grep -qiE "KO:|error|unknown|failed"; then
-            echo "WARN: adb emu screenrecord unavailable; falling back to host screencap loop..."
-            REC_MODE="screencap"
-            mkdir -p "${FRAMES_DIR}"
-            (
-              idx=0
-              while true; do
-                f="$(printf '%s/frame_%05d.png' "${FRAMES_DIR}" "${idx}")"
-                timeout -k 2 5 adb exec-out screencap -p > "${f}" 2>/dev/null || rm -f "${f}"
-                idx=$((idx + 1))
-                sleep 0.25
-              done
-            ) </dev/null >/dev/null 2>&1 &
-            FRAME_REC_PID=$!
-          fi
+          STOP_FLAG="${OUT_DIR}/_stop_recording"
+          rm -rf "${FRAMES_DIR}" "${STOP_FLAG}"
+          mkdir -p "${FRAMES_DIR}"
+          python3 /tmp/record_frames.py "${FRAMES_DIR}" "${STOP_FLAG}" </dev/null > "${OUT_DIR}/recorder.log" 2>&1 &
+          REC_PID=$!
+          sleep 1
 
           echo "=== [4/7] Running AuraPodFullQaTest via adb am instrument on ${PROFILE} ==="
           set +e
@@ -383,32 +411,26 @@ jobs:
             TEST_EXIT_CODE=1
           fi
 
-          echo "=== [5/7] Finalizing playable H.264 MP4 video (mode=${REC_MODE}) ==="
+          echo "=== [5/7] Finalizing 1:1 real-time H.264 MP4 video ==="
+          touch "${STOP_FLAG}"
+          sleep 2
+          kill "${REC_PID}" 2>/dev/null || true
+          wait "${REC_PID}" 2>/dev/null || true
+          cat "${OUT_DIR}/recorder.log" || true
+
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
           fi
           FINAL_MP4="${OUT_DIR}/aurapod_qa_${PROFILE}.mp4"
-          if [ "${REC_MODE}" = "emu" ]; then
-            timeout -k 5 15 adb emu screenrecord stop || true
-            sleep 3
-            if [ -s "${RAW_WEBM}" ]; then
-              ffmpeg -y -i "${RAW_WEBM}" \
-                -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p \
-                -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
-                -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
-              rm -f "${RAW_WEBM}"
-            fi
-          else
-            kill "${FRAME_REC_PID:-0}" 2>/dev/null || true
-            wait "${FRAME_REC_PID:-0}" 2>/dev/null || true
-            if ls "${FRAMES_DIR}"/frame_*.png >/dev/null 2>&1; then
-              ffmpeg -y -framerate 4 -pattern_type glob -i "${FRAMES_DIR}/frame_*.png" \
-                -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p \
-                -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
-                -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
-            fi
-            rm -rf "${FRAMES_DIR}"
+          RECORD_W="$(echo "${RECORD_SIZE}" | cut -d'x' -f1)"
+          RECORD_H="$(echo "${RECORD_SIZE}" | cut -d'x' -f2)"
+          if [ -s "${FRAMES_DIR}/frames.ffconcat" ]; then
+            ffmpeg -y -f concat -safe 0 -i "${FRAMES_DIR}/frames.ffconcat" \
+              -vsync vfr -vf "scale=${RECORD_W}:${RECORD_H}:force_original_aspect_ratio=decrease,pad=${RECORD_W}:${RECORD_H}:(ow-iw)/2:(oh-ih)/2:black" \
+              -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p \
+              -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
           fi
+          rm -rf "${FRAMES_DIR}" "${STOP_FLAG}"
 
           echo "=== [6/7] Verifying finalized MP4 video & pulling full-resolution PNG screenshots ==="
           MP4_SUMMARY="$(python3 - "${FINAL_MP4}" <<'PY'
@@ -536,12 +558,12 @@ jobs:
           avd-name: aurapod_qa
           force-avd-creation: true
           cores: 2
-          ram-size: 2048M
-          heap-size: 384M
+          ram-size: 3072M
+          heap-size: 512M
           disk-size: 4096M
           emulator-boot-timeout: 300
           disable-animations: false
-          emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none
           pre-emulator-launch-script: bash /tmp/configure_avd_display.sh
           script: bash /tmp/run_emulator_qa.sh
 
