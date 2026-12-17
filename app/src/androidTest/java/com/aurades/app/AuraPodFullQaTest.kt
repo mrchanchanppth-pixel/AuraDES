@@ -156,6 +156,7 @@ class AuraPodFullQaTest {
         }
 
         // 1. Disconnected Launch Verification
+        Log.i(TAG, "STEP 1: Verifying disconnected launch screen")
         val noHeadphonesTitle = QaScreenshotHelper.requireText(device, "No Headphones Connected", timeoutMs = 12_000L)
         QaScreenshotHelper.assertBoundsInsideScreen(device, noHeadphonesTitle, "No Headphones Connected")
         QaScreenshotHelper.requireText(device, "Scanning for devices...", timeoutMs = 5_000L)
@@ -169,6 +170,7 @@ class AuraPodFullQaTest {
         QaScreenshotHelper.takeScreenshot(device, targetContext, "01_disconnected.png")
 
         // 2. Inject Mock Bluetooth Connected State ("Monster Aura Fit D02", 85% Battery, AAC HD)
+        Log.i(TAG, "STEP 2: Injecting mock Monster Aura Fit D02 (85% battery)")
         QaTestHooks.setMockConnected(
             deviceName = MOCK_DEVICE_NAME,
             batteryPercent = MOCK_BATTERY_PERCENT,
@@ -195,6 +197,7 @@ class AuraPodFullQaTest {
         QaScreenshotHelper.assertHorizontalTabsNonOverlapping(device, soundModes)
 
         // 3. Tap all 4 Sound Modes in exact order with ~1.3-1.5s pauses for watchable video
+        Log.i(TAG, "STEP 3: Cycling all 4 Sound Modes + YAMNet verification")
         selectAndVerifySoundMode(
             label = "Natural",
             expectedMode = SoundMode.NATURAL,
@@ -223,6 +226,7 @@ class AuraPodFullQaTest {
         )
 
         // 4A. Open App Settings Screen (Gear icon) + Language + Scrolled Settings + Audio Diagnostics
+        Log.i(TAG, "STEP 4A: App Settings, Accent Color, Language, Diagnostics")
         val settingsGear = QaScreenshotHelper.requireDesc(device, "App Settings", timeoutMs = 5_000L)
         QaScreenshotHelper.assertBoundsInsideScreen(device, settingsGear, "App Settings gear icon")
         settingsGear.click()
@@ -308,6 +312,7 @@ class AuraPodFullQaTest {
         QaScreenshotHelper.pressBackAndVerifyAny(device, listOf("SOUND MODE", "SOUND & TUNING", "Natural"))
 
         // 4B. Switch back to Natural so manual SOUND & TUNING rows unlock, then test all 4 Tuning sub-screens
+        Log.i(TAG, "STEP 4B: Tuning sub-screens (Sub-Bass, 3D Surround, Vocal, Mic Boost)")
         QaScreenshotHelper.scrollUpToTop(device, swipes = 2)
         QaScreenshotHelper.requireText(device, "Natural").click()
         SystemClock.sleep(700L)
@@ -368,6 +373,7 @@ class AuraPodFullQaTest {
         )
 
         // 4C. Scroll ConnectedScreen down to UTILITIES & CARE and test ALL 4 Utility sub-screens
+        Log.i(TAG, "STEP 4C: Utilities & Care (Safe Volume, Sleep Timer, Focus Sounds, Balance/Cleaner)")
         QaScreenshotHelper.scrollDownUntilVisible(device, "Safe Volume Limiter")
         QaScreenshotHelper.scrollDownUntilVisible(device, "Audio Balance & Speaker Cleaner")
         SystemClock.sleep(850L)
@@ -478,6 +484,7 @@ class AuraPodFullQaTest {
         SystemClock.sleep(650L)
 
         // 6. Disconnect Edge Case -> Automatic Safe Fallback to Disconnected Home
+        Log.i(TAG, "STEP 6: Triggering mock disconnect edge case")
         QaTestHooks.setMockDisconnected()
         val afterDisconnectTitle = QaScreenshotHelper.requireText(
             device = device,
