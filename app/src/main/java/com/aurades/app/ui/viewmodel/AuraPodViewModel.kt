@@ -48,6 +48,7 @@ import com.aurades.app.data.UpdateInfo
 import com.aurades.app.data.UpdateManager
 import com.aurades.app.data.UtilityHelpers
 import com.aurades.app.data.VocalPreset
+import com.aurades.app.qa.QaTestHooks
 import com.aurades.app.service.AuraAudioService
 import com.aurades.app.service.FocusSoundService
 import com.aurades.app.service.FocusSoundStateHolder
@@ -102,7 +103,9 @@ class AuraPodViewModel(application: Application) : AndroidViewModel(application)
         observeFocusSoundState()
         observeSmartDistanceMicState()
         hydrateInitialState()
-        checkForUpdates(isManual = false)
+        if (!QaTestHooks.ENABLED || !QaTestHooks.suppressAutoOtaCheck) {
+            checkForUpdates(isManual = false)
+        }
     }
 
     private fun observeBluetoothState() {

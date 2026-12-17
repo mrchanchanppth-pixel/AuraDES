@@ -32,9 +32,6 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-        ndk {
-            abiFilters.addAll(listOf("arm64-v8a"))
-        }
     }
 
     signingConfigs {
@@ -63,6 +60,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
+            ndk {
+                abiFilters.addAll(listOf("arm64-v8a"))
+            }
             signingConfig = if (hasReleaseSigningSecrets) {
                 signingConfigs.getByName("release")
             } else {
@@ -76,6 +76,11 @@ android {
         }
         debug {
             isDebuggable = true
+            ndk {
+                // Include x86_64 strictly in debug/androidTest builds so LiteRT/YAMNet runs natively
+                // on x86_64 GitHub Actions emulators while release remains strictly arm64-v8a.
+                abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+            }
         }
     }
 
@@ -139,7 +144,9 @@ dependencies {
     testImplementation("org.json:json:20240303")
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:rules:1.6.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

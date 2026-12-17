@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.aurades.app.qa.QaTestHooks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,14 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
     private val _state = MutableStateFlow(BluetoothConnectionSnapshot())
     val state: StateFlow<BluetoothConnectionSnapshot> = _state.asStateFlow()
+
+    init {
+        if (QaTestHooks.ENABLED) {
+            QaTestHooks.setOnOverrideChanged {
+                mainHandler.post { refresh() }
+            }
+        }
+    }
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
@@ -153,6 +162,14 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
      * Synchronous live check verifying Bluetooth is ON and Monster Aura fit D02 is actively connected.
      */
     fun isTargetAuraConnectedNow(): Boolean {
+        if (QaTestHooks.ENABLED) {
+            QaTestHooks.currentBluetoothOverride()?.let { override ->
+                if (_state.value != override) {
+                    _state.value = override
+                }
+                return override.isBluetoothEnabled && override.isTargetAuraConnected
+            }
+        }
         val btOn = try {
             bluetoothManager?.adapter?.isEnabled == true
         } catch (_: Exception) {
@@ -250,6 +267,13 @@ class BluetoothDeviceMonitor private constructor(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun refresh() {
+        if (QaTestHooks.ENABLED) {
+            QaTestHooks.currentBluetoothOverride()?.let { override ->
+                activeDeviceAddressInternal = null
+                _state.value = override
+                return
+            }
+        }
         val adapter = bluetoothManager?.adapter
         val hasPerm = hasBluetoothConnectPermission()
         val btEnabled = try {
