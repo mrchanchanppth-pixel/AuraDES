@@ -149,7 +149,7 @@ jobs:
     name: Emulator QA (${{ matrix.name }} • ${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
     needs: unit_tests_and_release_guard
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -227,16 +227,15 @@ jobs:
           set -u
           OUT_DIR="${GITHUB_WORKSPACE}/qa_output/${PROFILE}"
           mkdir -p "${OUT_DIR}"
-          exec > >(tee -a "${OUT_DIR}/pre_launch.log") 2>&1
 
           AVD_ROOT="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
           CFG="${AVD_ROOT}/aurapod_qa.avd/config.ini"
           if [ ! -f "$CFG" ]; then
             CFG="$(find "$HOME/.android" -maxdepth 4 -name "config.ini" 2>/dev/null | head -n 1 || true)"
           fi
-          echo "pre-emulator-launch: PROFILE=${PROFILE}, LCD=${LCD_WIDTH}x${LCD_HEIGHT}@${LCD_DENSITY}, CFG=${CFG}"
+          echo "pre-emulator-launch: PROFILE=${PROFILE}, LCD=${LCD_WIDTH}x${LCD_HEIGHT}@${LCD_DENSITY}, CFG=${CFG}" | tee -a "${OUT_DIR}/pre_launch.log"
           if [ -z "$CFG" ] || [ ! -f "$CFG" ]; then
-            echo "WARN: AVD config.ini not found under $AVD_ROOT"
+            echo "WARN: AVD config.ini not found under $AVD_ROOT" | tee -a "${OUT_DIR}/pre_launch.log"
             exit 0
           fi
 
@@ -276,7 +275,7 @@ jobs:
           cfg_path.write_text("\n".join(out) + "\n", encoding="utf-8")
           print(f"Updated {cfg_path}: {width}x{height} @ {density}dpi")
           PY
-          grep -E "^(hw\.lcd\.|skin\.|hw\.gpu\.|showDeviceFrame)" "$CFG" || true
+          grep -E "^(hw\.lcd\.|skin\.|hw\.gpu\.|showDeviceFrame)" "$CFG" >> "${OUT_DIR}/pre_launch.log" || true
           EOF
 
           cat <<'EOF' > /tmp/run_emulator_qa.sh
@@ -286,9 +285,8 @@ jobs:
           SHOTS_DIR="${OUT_DIR}/screenshots"
           REPORTS_DIR="${OUT_DIR}/reports"
           mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
-          exec > >(tee -a "${OUT_DIR}/qa_runner.log") 2>&1
 
-          echo "=== Unlocking device, suppressing OS ANR dialogs & verifying display geometry (${PROFILE}) ==="
+          echo "=== [1/7] Unlocking device, suppressing OS ANR dialogs & verifying display geometry (${PROFILE}) ==="
           adb wait-for-device
           adb shell settings put global hide_error_dialogs 1 || true
           adb shell settings put secure anr_show_background 0 || true
@@ -312,9 +310,10 @@ jobs:
           adb shell wm size
           adb shell wm density
 
-          echo "=== Installing debug + androidTest APKs & granting OS permissions ==="
-          ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain
+          echo "=== [2/7] Installing debug + androidTest APKs & granting OS permissions ==="
+          timeout -k 10 120 ./gradlew installDebug installDebugAndroidTest --no-daemon --console=plain </dev/null > "${OUT_DIR}/install.log" 2>&1
           INSTALL_EXIT=$?
+          tail -n 20 "${OUT_DIR}/install.log" || true
           if [ "${INSTALL_EXIT}" -ne 0 ]; then
             echo "::error::[${PROFILE}] installDebug/installDebugAndroidTest failed (exit=${INSTALL_EXIT})"
             exit "${INSTALL_EXIT}"
@@ -330,42 +329,38 @@ jobs:
           adb shell rm -f "${REMOTE_MP4}" || true
           adb logcat -c || true
 
-          echo "=== Starting background MP4 screen recording (${RECORD_SIZE}, max 180s) ==="
-          adb shell screenrecord --bit-rate 4000000 --size "${RECORD_SIZE}" --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
+          echo "=== [3/7] Starting background MP4 screen recording (${RECORD_SIZE}, max 180s) ==="
+          adb shell screenrecord --bit-rate 4000000 --size "${RECORD_SIZE}" --time-limit 180 "${REMOTE_MP4}" </dev/null > "${OUT_DIR}/screenrecord.log" 2>&1 &
           RECORD_PID=$!
           sleep 2
 
           if ! kill -0 "${RECORD_PID}" 2>/dev/null; then
             echo "WARN: screenrecord with --size ${RECORD_SIZE} exited early; retrying with native size..."
             cat "${OUT_DIR}/screenrecord.log" || true
-            adb shell screenrecord --bit-rate 4000000 --time-limit 180 "${REMOTE_MP4}" > "${OUT_DIR}/screenrecord.log" 2>&1 &
+            adb shell screenrecord --bit-rate 4000000 --time-limit 180 "${REMOTE_MP4}" </dev/null > "${OUT_DIR}/screenrecord.log" 2>&1 &
             RECORD_PID=$!
             sleep 2
           fi
 
-          echo "=== Running AuraPodFullQaTest on ${PROFILE} ==="
+          echo "=== [4/7] Running AuraPodFullQaTest on ${PROFILE} ==="
           set +e
-          set -o pipefail
-          timeout 240 ./gradlew connectedDebugAndroidTest \
+          timeout -k 10 210 ./gradlew connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.AuraPodFullQaTest \
-            --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_qa.log"
+            --no-daemon --console=plain </dev/null > "${OUT_DIR}/gradle_qa.log" 2>&1
           TEST_EXIT_CODE=$?
-          set +o pipefail
           set -e
+          tail -n 40 "${OUT_DIR}/gradle_qa.log" || true
 
-          if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
-            grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element '|INSTRUMENTATION_STATUS: stack=)" "${OUT_DIR}/gradle_qa.log" | head -n 20 | while IFS= read -r line; do
-              echo "::error::[${PROFILE}] ${line}"
-            done
-          fi
-
-          echo "=== Stopping MP4 recording cleanly with SIGINT ==="
-          adb shell pkill -2 screenrecord || true
+          echo "=== [5/7] Stopping MP4 recording cleanly with SIGINT ==="
+          adb shell "pkill -2 screenrecord 2>/dev/null || killall -2 screenrecord 2>/dev/null || true" || true
           kill -2 "${RECORD_PID}" 2>/dev/null || true
+          sleep 4
+          if kill -0 "${RECORD_PID}" 2>/dev/null; then
+            kill -9 "${RECORD_PID}" 2>/dev/null || true
+          fi
           wait "${RECORD_PID}" 2>/dev/null || true
-          sleep 3
 
-          echo "=== Pulling finalized MP4 video & full-resolution PNG screenshots ==="
+          echo "=== [6/7] Pulling finalized MP4 video & full-resolution PNG screenshots ==="
           adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
           python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
           import pathlib, sys
@@ -394,13 +389,12 @@ jobs:
             adb shell wm density 420 || true
             sleep 2
             set +e
-            set -o pipefail
-            timeout 120 ./gradlew connectedDebugAndroidTest \
+            timeout -k 10 120 ./gradlew connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.class=com.aurades.app.FhdPlusSanityQaTest \
-              --no-daemon --console=plain 2>&1 | tee "${OUT_DIR}/gradle_fhd_sanity.log"
+              --no-daemon --console=plain </dev/null > "${OUT_DIR}/gradle_fhd_sanity.log" 2>&1
             FHD_EXIT_CODE=$?
-            set +o pipefail
             set -e
+            tail -n 30 "${OUT_DIR}/gradle_fhd_sanity.log" || true
             if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
               grep -E "(AssertionError|Exception|FAILED|Expected UI text|Element ')" "${OUT_DIR}/gradle_fhd_sanity.log" | head -n 15 | while IFS= read -r line; do
                 echo "::error::[${PROFILE} FHD+] ${line}"
@@ -412,7 +406,7 @@ jobs:
             trap - EXIT
           fi
 
-          echo "=== Capturing logcat & AndroidJUnit HTML/XML reports ==="
+          echo "=== [7/7] Capturing logcat & AndroidJUnit HTML/XML reports ==="
           adb logcat -d > "${OUT_DIR}/logcat.txt" || true
           if [ -d "app/build/reports/androidTests" ]; then
             cp -r app/build/reports/androidTests/* "${REPORTS_DIR}/" || true
@@ -420,6 +414,16 @@ jobs:
           if [ -d "app/build/outputs/androidTest-results" ]; then
             mkdir -p "${REPORTS_DIR}/xml"
             cp -r app/build/outputs/androidTest-results/* "${REPORTS_DIR}/xml/" || true
+          fi
+
+          if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
+            echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}) ==="
+            grep -E "(AssertionError|Exception|FAILED|Expected UI text|Unable to scroll|Element ')" "${OUT_DIR}/gradle_qa.log" | head -n 15 | while IFS= read -r line; do
+              echo "::error::[${PROFILE}] ${line}"
+            done
+            grep "AuraPodQA" "${OUT_DIR}/logcat.txt" | tail -n 12 | while IFS= read -r line; do
+              echo "::error::[${PROFILE} log] ${line}"
+            done
           fi
 
           echo "=== QA Output Summary (${PROFILE}) ==="
