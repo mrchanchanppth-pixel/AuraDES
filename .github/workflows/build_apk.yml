@@ -7,6 +7,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/workflows/emulator_qa.yml'
+      - 'app/src/androidTest/**'
     tags:
       - 'v*'
   workflow_dispatch:

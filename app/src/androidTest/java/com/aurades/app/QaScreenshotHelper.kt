@@ -195,23 +195,46 @@ object QaScreenshotHelper {
         text: String,
         maxSwipes: Int = 7
     ): UiObject2 {
+        val safeTopLimit = (device.displayHeight * 0.08f).roundToInt()
         val safeBottomLimit = (device.displayHeight * 0.87f).roundToInt()
-        for (attempt in 0..maxSwipes) {
-            val found = device.findObject(By.text(text))
-            if (found != null) {
-                val bounds = found.visibleBounds
-                if (bounds.height() > 0 && bounds.width() > 0 && bounds.bottom <= safeBottomLimit) {
-                    return found
-                }
-            }
-            if (attempt < maxSwipes) {
-                swipeVertical(device, startFraction = 0.74f, endFraction = 0.30f, steps = 20)
-                SystemClock.sleep(320L)
+
+        fun findFullyVisible(): UiObject2? {
+            val found = device.findObject(By.text(text)) ?: return null
+            val bounds = found.visibleBounds
+            return if (
+                bounds.height() > 0 &&
+                bounds.width() > 0 &&
+                bounds.top >= safeTopLimit &&
+                bounds.bottom <= safeBottomLimit
+            ) {
+                found
+            } else {
+                null
             }
         }
+
+        for (attempt in 0..maxSwipes) {
+            findFullyVisible()?.let { return it }
+            if (attempt < maxSwipes) {
+                swipeVertical(device, startFraction = 0.74f, endFraction = 0.30f, steps = 20)
+                SystemClock.sleep(300L)
+            }
+        }
+
+        // Recovery pass: item may have been scrolled above the top edge on compact displays -> return to top and scan down
+        device.findObject(By.text(text))?.let { return it }
+        scrollUpToTop(device, swipes = 4)
+        for (attempt in 0..maxSwipes) {
+            findFullyVisible()?.let { return it }
+            if (attempt < maxSwipes) {
+                swipeVertical(device, startFraction = 0.74f, endFraction = 0.30f, steps = 20)
+                SystemClock.sleep(300L)
+            }
+        }
+
         val finalObj = device.findObject(By.text(text))
         assertNotNull(
-            "Unable to scroll to '$text' after $maxSwipes swipes (screen ${device.displayWidth}x${device.displayHeight})",
+            "Unable to scroll to '$text' after downward + top-reset passes (screen ${device.displayWidth}x${device.displayHeight}, visible=[${visibleTextsSummary(device)}])",
             finalObj
         )
         return finalObj!!

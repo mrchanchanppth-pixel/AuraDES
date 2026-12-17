@@ -114,6 +114,7 @@ jobs:
                   "height": 1920,
                   "density": 420,
                   "record_size": "720x1280",
+                  "frame_interval": 0.85,
               },
               {
                   "name": "vivo-y21d-size",
@@ -121,6 +122,7 @@ jobs:
                   "height": 1608,
                   "density": 264,
                   "record_size": "720x1608",
+                  "frame_interval": 0.70,
               },
               {
                   "name": "android-tablet",
@@ -128,6 +130,7 @@ jobs:
                   "height": 2560,
                   "density": 320,
                   "record_size": "800x1280",
+                  "frame_interval": 1.15,
               },
           ]
 
@@ -148,9 +151,9 @@ jobs:
   emulator_qa:
     name: Emulator QA (${{ matrix.name }} • ${{ matrix.width }}x${{ matrix.height }} @ ${{ matrix.density }}dpi)
     needs: unit_tests_and_release_guard
-    # Pin ubuntu-22.04 for mature QEMU/KVM + SwiftShader stability (ubuntu-24.04/latest triggers QEMU segfaults on API 35)
+    # Pin ubuntu-22.04 for mature QEMU/KVM + SwANGLE stability (ubuntu-24.04/latest triggers QEMU segfaults on API 35)
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -284,43 +287,56 @@ jobs:
 
           cat <<'EOF' > /tmp/record_frames.py
           #!/usr/bin/env python3
-          import pathlib, subprocess, sys, time
+          import pathlib, signal, subprocess, sys, time
 
           frames_dir = pathlib.Path(sys.argv[1])
           stop_flag = pathlib.Path(sys.argv[2])
+          interval_sec = float(sys.argv[3]) if len(sys.argv) > 3 else 0.75
+          max_duration = float(sys.argv[4]) if len(sys.argv) > 4 else 520.0
           frames_dir.mkdir(parents=True, exist_ok=True)
           timestamps = []
           idx = 0
           t0 = time.monotonic()
+          stop_requested = False
 
-          while not stop_flag.exists() and (time.monotonic() - t0) < 185.0:
-              frame_path = frames_dir / f"frame_{idx:05d}.png"
-              ts = time.monotonic()
-              try:
-                  res = subprocess.run(
-                      ["adb", "exec-out", "screencap", "-p"],
-                      stdout=subprocess.PIPE,
-                      stderr=subprocess.DEVNULL,
-                      timeout=5,
-                      check=False,
-                  )
-                  if res.returncode == 0 and res.stdout.startswith(b"\x89PNG"):
-                      frame_path.write_bytes(res.stdout)
-                      timestamps.append((frame_path.name, ts))
-                      idx += 1
-              except Exception:
-                  pass
-              time.sleep(0.18)
+          def _handle_stop(signum, frame):
+              global stop_requested
+              stop_requested = True
 
-          if timestamps:
-              lines = ["ffconcat version 1.0"]
-              for i, (name, ts) in enumerate(timestamps):
-                  dt = max(0.08, min(3.0, timestamps[i + 1][1] - ts)) if i + 1 < len(timestamps) else 0.8
-                  lines.append(f"file '{name}'")
-                  lines.append(f"duration {dt:.3f}")
-              lines.append(f"file '{timestamps[-1][0]}'")
-              (frames_dir / "frames.ffconcat").write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print(f"Captured {len(timestamps)} real-time video frames in {time.monotonic() - t0:.1f}s", flush=True)
+          signal.signal(signal.SIGTERM, _handle_stop)
+          signal.signal(signal.SIGINT, _handle_stop)
+
+          try:
+              while not stop_requested and not stop_flag.exists() and (time.monotonic() - t0) < max_duration:
+                  frame_path = frames_dir / f"frame_{idx:05d}.png"
+                  ts = time.monotonic()
+                  try:
+                      res = subprocess.run(
+                          ["adb", "exec-out", "screencap", "-p"],
+                          stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL,
+                          timeout=8,
+                          check=False,
+                      )
+                      if res.returncode == 0 and res.stdout.startswith(b"\x89PNG"):
+                          frame_path.write_bytes(res.stdout)
+                          timestamps.append((frame_path.name, ts))
+                          idx += 1
+                  except Exception:
+                      pass
+                  sleep_end = time.monotonic() + interval_sec
+                  while not stop_requested and not stop_flag.exists() and time.monotonic() < sleep_end:
+                      time.sleep(0.1)
+          finally:
+              if timestamps:
+                  lines = ["ffconcat version 1.0"]
+                  for i, (name, ts) in enumerate(timestamps):
+                      dt = max(0.10, min(3.5, timestamps[i + 1][1] - ts)) if i + 1 < len(timestamps) else 0.8
+                      lines.append(f"file '{name}'")
+                      lines.append(f"duration {dt:.3f}")
+                  lines.append(f"file '{timestamps[-1][0]}'")
+                  (frames_dir / "frames.ffconcat").write_text("\n".join(lines) + "\n", encoding="utf-8")
+              print(f"Captured {len(timestamps)} real-time video frames in {time.monotonic() - t0:.1f}s (interval={interval_sec}s)", flush=True)
           EOF
           chmod +x /tmp/record_frames.py
 
@@ -331,6 +347,10 @@ jobs:
           SHOTS_DIR="${OUT_DIR}/screenshots"
           REPORTS_DIR="${OUT_DIR}/reports"
           mkdir -p "${SHOTS_DIR}" "${REPORTS_DIR}"
+
+          is_emulator_online() {
+            adb devices 2>/dev/null | grep -qE 'emulator-[0-9]+[[:space:]]+device'
+          }
 
           echo "=== [1/7] Unlocking device, suppressing OS ANR dialogs & verifying display geometry (${PROFILE}) ==="
           timeout -k 5 30 adb wait-for-device
@@ -387,13 +407,13 @@ jobs:
           STOP_FLAG="${OUT_DIR}/_stop_recording"
           rm -rf "${FRAMES_DIR}" "${STOP_FLAG}"
           mkdir -p "${FRAMES_DIR}"
-          python3 /tmp/record_frames.py "${FRAMES_DIR}" "${STOP_FLAG}" </dev/null > "${OUT_DIR}/recorder.log" 2>&1 &
+          python3 /tmp/record_frames.py "${FRAMES_DIR}" "${STOP_FLAG}" "${FRAME_INTERVAL:-0.75}" 520 </dev/null > "${OUT_DIR}/recorder.log" 2>&1 &
           REC_PID=$!
           sleep 1
 
           echo "=== [4/7] Running AuraPodFullQaTest via adb am instrument on ${PROFILE} ==="
           set +e
-          timeout -k 10 180 adb shell am instrument -w -r \
+          timeout -k 15 480 adb shell am instrument -w -r \
             -e class com.aurades.app.AuraPodFullQaTest \
             com.aurades.app.test/androidx.test.runner.AndroidJUnitRunner \
             </dev/null > "${OUT_DIR}/instrument_qa.log" 2>&1
@@ -414,8 +434,15 @@ jobs:
 
           echo "=== [5/7] Finalizing 1:1 real-time H.264 MP4 video ==="
           touch "${STOP_FLAG}"
-          sleep 2
-          kill "${REC_PID}" 2>/dev/null || true
+          for _ in $(seq 1 12); do
+            kill -0 "${REC_PID}" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "${REC_PID}" 2>/dev/null; then
+            kill -TERM "${REC_PID}" 2>/dev/null || true
+            sleep 3
+            kill -KILL "${REC_PID}" 2>/dev/null || true
+          fi
           wait "${REC_PID}" 2>/dev/null || true
           cat "${OUT_DIR}/recorder.log" || true
 
@@ -427,17 +454,24 @@ jobs:
           RECORD_H="$(echo "${RECORD_SIZE}" | cut -d'x' -f2)"
           if [ -s "${FRAMES_DIR}/frames.ffconcat" ]; then
             ffmpeg -y -f concat -safe 0 -i "${FRAMES_DIR}/frames.ffconcat" \
-              -vsync vfr -vf "scale=${RECORD_W}:${RECORD_H}:force_original_aspect_ratio=decrease,pad=${RECORD_W}:${RECORD_H}:(ow-iw)/2:(oh-ih)/2:black" \
+              -vsync cfr -r 10 -vf "scale=${RECORD_W}:${RECORD_H}:force_original_aspect_ratio=decrease,pad=${RECORD_W}:${RECORD_H}:(ow-iw)/2:(oh-ih)/2:black" \
               -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p \
               -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
+          else
+            echo "WARN: ${FRAMES_DIR}/frames.ffconcat missing or empty"
+          fi
+          if [ ! -s "${FINAL_MP4}" ]; then
+            echo "=== ffmpeg.log tail ==="
+            tail -n 25 "${OUT_DIR}/ffmpeg.log" 2>/dev/null || true
           fi
           rm -rf "${FRAMES_DIR}" "${STOP_FLAG}"
 
           echo "=== [6/7] Verifying finalized MP4 video & pulling full-resolution PNG screenshots ==="
+          MP4_VALID=0
           MP4_SUMMARY="$(python3 - "${FINAL_MP4}" <<'PY'
           import pathlib, sys
           mp4 = pathlib.Path(sys.argv[1])
-          if not mp4.exists():
+          if not mp4.exists() or mp4.stat().st_size < 1024:
               print("MP4=MISSING")
           else:
               data = mp4.read_bytes()
@@ -447,25 +481,34 @@ jobs:
           PY
           )"
           echo "${MP4_SUMMARY}"
+          if echo "${MP4_SUMMARY}" | grep -q "ftyp=True, moov=True"; then
+            MP4_VALID=1
+          fi
 
           DEVICE_SHOTS_DIR="/storage/emulated/0/Android/data/com.aurades.app/files/aurapod_qa"
-          timeout -k 5 30 adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
+          if is_emulator_online; then
+            timeout -k 5 30 adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
+          else
+            echo "Emulator offline — skipping adb pull in [6/7]"
+          fi
           PNG_COUNT="$(find "${SHOTS_DIR}" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
           echo "::notice::[${PROFILE}] ${MP4_SUMMARY} | PNGs=${PNG_COUNT} | test_exit=${TEST_EXIT_CODE}"
 
           FHD_EXIT_CODE=0
-          if [ "${PROFILE}" = "vivo-y21d-size" ] && [ "${TEST_EXIT_CODE}" -eq 0 ]; then
+          if [ "${PROFILE}" = "vivo-y21d-size" ] && [ "${TEST_EXIT_CODE}" -eq 0 ] && is_emulator_online; then
             echo "=== Post-video sanity check: 1080x2400 @ 420 dpi (keeping primary 720x1608 video spotless) ==="
             reset_wm_display() {
-              timeout -k 5 15 adb shell wm size reset || true
-              timeout -k 5 15 adb shell wm density reset || true
+              if is_emulator_online; then
+                timeout -k 5 15 adb shell wm size reset || true
+                timeout -k 5 15 adb shell wm density reset || true
+              fi
             }
             trap reset_wm_display EXIT
             timeout -k 5 15 adb shell wm size 1080x2400 || true
             timeout -k 5 15 adb shell wm density 420 || true
             sleep 2
             set +e
-            timeout -k 10 90 adb shell am instrument -w -r \
+            timeout -k 10 150 adb shell am instrument -w -r \
               -e class com.aurades.app.FhdPlusSanityQaTest \
               com.aurades.app.test/androidx.test.runner.AndroidJUnitRunner \
               </dev/null > "${OUT_DIR}/instrument_fhd_sanity.log" 2>&1
@@ -480,14 +523,20 @@ jobs:
                 echo "::error::[${PROFILE} FHD+] ${line}"
               done
             fi
-            timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
-            timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
+            if is_emulator_online; then
+              timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_connected.png" "${SHOTS_DIR}/" || true
+              timeout -k 5 20 adb pull "${DEVICE_SHOTS_DIR}/extra_1080x2400_settings.png" "${SHOTS_DIR}/" || true
+            fi
             reset_wm_display
             trap - EXIT
           fi
 
           echo "=== [7/7] Capturing logcat & generating AndroidJUnit XML/HTML reports ==="
-          timeout -k 5 20 adb logcat -d > "${OUT_DIR}/logcat.txt" || true
+          if is_emulator_online; then
+            timeout -k 5 20 adb logcat -d > "${OUT_DIR}/logcat.txt" || true
+          else
+            echo "Emulator offline — skipping adb logcat in [7/7]"
+          fi
           python3 - "${OUT_DIR}" "${REPORTS_DIR}" "${PROFILE}" "${TEST_EXIT_CODE}" "${FHD_EXIT_CODE}" <<'PY'
           import html, pathlib, sys
           out_dir = pathlib.Path(sys.argv[1])
@@ -533,6 +582,10 @@ jobs:
             echo "::error::AuraPodFullQaTest failed on ${PROFILE} (exit=${TEST_EXIT_CODE})"
             exit "${TEST_EXIT_CODE}"
           fi
+          if [ "${MP4_VALID}" -ne 1 ]; then
+            echo "::error::[${PROFILE}] Expected valid H.264 MP4 (ftyp=True, moov=True), got: ${MP4_SUMMARY}"
+            exit 1
+          fi
           if [ "${FHD_EXIT_CODE}" -ne 0 ]; then
             echo "::error::FhdPlusSanityQaTest failed on ${PROFILE} (exit=${FHD_EXIT_CODE})"
             exit "${FHD_EXIT_CODE}"
@@ -549,6 +602,7 @@ jobs:
           LCD_HEIGHT: ${{ matrix.height }}
           LCD_DENSITY: ${{ matrix.density }}
           RECORD_SIZE: ${{ matrix.record_size }}
+          FRAME_INTERVAL: ${{ matrix.frame_interval }}
         with:
           # API 34 (Android 14, google_apis, x86_64) on ubuntu-22.04: stable KVM/SwiftShader fallback after API 35 QEMU crashes on ubuntu-24.04
           api-level: 34

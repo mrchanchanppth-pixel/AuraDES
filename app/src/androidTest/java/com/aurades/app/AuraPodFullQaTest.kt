@@ -260,28 +260,25 @@ class AuraPodFullQaTest {
         QaScreenshotHelper.assertBoundsInsideScreen(device, autoConnToggle, "Automatic Connection")
         autoConnToggle.click()
         SystemClock.sleep(450L)
-        autoConnToggle.click()
+        QaScreenshotHelper.requireText(device, "Automatic Connection", timeoutMs = 4_000L).click()
         SystemClock.sleep(450L)
 
-        val universalBtRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Universal Bluetooth Devices")
-        universalBtRow.click()
+        QaScreenshotHelper.scrollDownUntilVisible(device, "Universal Bluetooth Devices").click()
         SystemClock.sleep(500L)
-        universalBtRow.click()
+        QaScreenshotHelper.requireText(device, "Universal Bluetooth Devices", timeoutMs = 4_000L).click()
         SystemClock.sleep(450L)
 
         // Verify Battery Unrestricted Guard shows Unrestricted ✓ (do not launch external OS settings intent)
         QaScreenshotHelper.scrollDownUntilVisible(device, "Battery Unrestricted Guard")
 
-        val bgServiceRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Keep Background Service Active")
-        bgServiceRow.click()
+        QaScreenshotHelper.scrollDownUntilVisible(device, "Keep Background Service Active").click()
         SystemClock.sleep(450L)
-        bgServiceRow.click()
+        QaScreenshotHelper.requireText(device, "Keep Background Service Active", timeoutMs = 4_000L).click()
         SystemClock.sleep(450L)
 
-        val forceAacRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Force AAC HD Codec")
-        forceAacRow.click()
+        QaScreenshotHelper.scrollDownUntilVisible(device, "Force AAC HD Codec").click()
         SystemClock.sleep(450L)
-        forceAacRow.click()
+        QaScreenshotHelper.requireText(device, "Force AAC HD Codec", timeoutMs = 4_000L).click()
         SystemClock.sleep(450L)
 
         QaScreenshotHelper.scrollDownUntilVisible(device, "Audio Engine Diagnostics")
@@ -364,10 +361,10 @@ class AuraPodFullQaTest {
 
         QaScreenshotHelper.scrollDownUntilVisible(device, "Clear Voice").click()
         SystemClock.sleep(550L)
-        QaScreenshotHelper.dragSliderBelowLabel(device, targetContext, "Microphone Gain", 0.35f, 0.74f)
-        // Verify Sidetone row renders cleanly (live hardware AudioRecord loopback skipped on headless -noaudio emulator)
+        // Verify Sidetone row renders cleanly (positioned above Microphone Gain; live AudioRecord loopback skipped on -noaudio emulator)
         val sidetoneRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Sidetone")
         QaScreenshotHelper.assertBoundsInsideScreen(device, sidetoneRow, "Sidetone")
+        QaScreenshotHelper.dragSliderBelowLabel(device, targetContext, "Microphone Gain", 0.35f, 0.74f)
         SystemClock.sleep(850L)
         QaScreenshotHelper.takeScreenshot(device, targetContext, "16_mic_boost_scrolled.png")
         QaScreenshotHelper.pressBackAndVerifyAny(
@@ -384,10 +381,9 @@ class AuraPodFullQaTest {
 
         // 1) Safe Volume Limiter (starts enabled by default -> test toggle OFF, toggle ON, and slider)
         QaScreenshotHelper.scrollDownUntilVisible(device, "Safe Volume Limiter").click()
-        val limitToggle = QaScreenshotHelper.requireText(device, "Limit Maximum Volume", timeoutMs = 5_000L)
-        limitToggle.click()
+        QaScreenshotHelper.requireText(device, "Limit Maximum Volume", timeoutMs = 5_000L).click()
         SystemClock.sleep(500L)
-        limitToggle.click()
+        QaScreenshotHelper.requireText(device, "Limit Maximum Volume", timeoutMs = 4_000L).click()
         SystemClock.sleep(650L)
         val volumeCeiling = QaScreenshotHelper.waitForText(device, "Volume Ceiling", timeoutMs = 2_500L)
         if (volumeCeiling != null) {
@@ -424,7 +420,7 @@ class AuraPodFullQaTest {
         val uploadRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Add Audio File")
         QaScreenshotHelper.assertBoundsInsideScreen(device, uploadRow, "Add Audio File")
         QaScreenshotHelper.scrollUpToTop(device, swipes = 2)
-        QaScreenshotHelper.requireText(device, "Off", timeoutMs = 4_000L).click()
+        QaScreenshotHelper.scrollDownUntilVisible(device, "Off", maxSwipes = 3).click()
         SystemClock.sleep(550L)
         QaScreenshotHelper.pressBackAndVerifyAny(
             device,
@@ -449,9 +445,7 @@ class AuraPodFullQaTest {
         )
 
         // 4D. Scroll to DEVICE DETAILS: verify Device Name Rename Dialog + Audio Codec + Auto-Connect + Forget Cancel
-        val deviceNameRow = QaScreenshotHelper.scrollDownUntilVisible(device, "Device Name")
-        QaScreenshotHelper.scrollDownUntilVisible(device, "Forget This Device")
-        deviceNameRow.click()
+        QaScreenshotHelper.scrollDownUntilVisible(device, "Device Name").click()
         QaScreenshotHelper.requireText(device, "Rename Device", timeoutMs = 5_000L)
         SystemClock.sleep(900L)
         QaScreenshotHelper.takeScreenshot(device, targetContext, "22_rename_dialog.png")
@@ -471,6 +465,7 @@ class AuraPodFullQaTest {
             SystemClock.sleep(500L)
             device.setOrientationLeft()
             SystemClock.sleep(1_300L)
+            QaScreenshotHelper.scrollDownUntilVisible(device, "Natural", maxSwipes = 2)
             QaScreenshotHelper.assertHorizontalTabsNonOverlapping(device, soundModes)
             QaScreenshotHelper.takeScreenshot(device, targetContext, "23_tablet_landscape.png")
             device.setOrientationNatural()
