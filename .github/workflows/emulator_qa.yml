@@ -334,23 +334,32 @@ jobs:
           timeout -k 5 15 adb shell dumpsys deviceidle whitelist +com.aurades.app || true
           timeout -k 5 15 adb shell appops set com.aurades.app RUN_IN_BACKGROUND allow || true
 
-          REMOTE_MP4="/sdcard/aurapod_qa_${PROFILE}.mp4"
-          timeout -k 5 15 adb shell rm -f "${REMOTE_MP4}" || true
           timeout -k 5 15 adb logcat -c || true
 
-          echo "=== [3/7] Starting background MP4 screen recording (${RECORD_SIZE}, 2Mbps, max 180s) & live QA log stream ==="
+          echo "=== [3/7] Starting host-side QEMU screen recording (20fps, max 180s) & live QA log stream ==="
           adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
           LOGCAT_PID=$!
-          adb shell screenrecord --bit-rate 2000000 --size "${RECORD_SIZE}" --time-limit 180 "${REMOTE_MP4}" </dev/null > "${OUT_DIR}/screenrecord.log" 2>&1 &
-          RECORD_PID=$!
-          sleep 2
 
-          if ! kill -0 "${RECORD_PID}" 2>/dev/null; then
-            echo "WARN: screenrecord with --size ${RECORD_SIZE} exited early; retrying with native size..."
-            cat "${OUT_DIR}/screenrecord.log" || true
-            adb shell screenrecord --bit-rate 2000000 --time-limit 180 "${REMOTE_MP4}" </dev/null > "${OUT_DIR}/screenrecord.log" 2>&1 &
-            RECORD_PID=$!
-            sleep 2
+          RAW_WEBM="${OUT_DIR}/aurapod_qa_${PROFILE}.webm"
+          FRAMES_DIR="${OUT_DIR}/_frames"
+          rm -f "${RAW_WEBM}"
+          REC_MODE="emu"
+          EMU_REC_OUT="$(timeout -k 5 15 adb emu screenrecord start --time-limit 180 --fps 20 --bit-rate 2500000 "${RAW_WEBM}" 2>&1 || true)"
+          echo "adb emu screenrecord start => ${EMU_REC_OUT}"
+          if echo "${EMU_REC_OUT}" | grep -qiE "KO:|error|unknown|failed"; then
+            echo "WARN: adb emu screenrecord unavailable; falling back to host screencap loop..."
+            REC_MODE="screencap"
+            mkdir -p "${FRAMES_DIR}"
+            (
+              idx=0
+              while true; do
+                f="$(printf '%s/frame_%05d.png' "${FRAMES_DIR}" "${idx}")"
+                timeout -k 2 5 adb exec-out screencap -p > "${f}" 2>/dev/null || rm -f "${f}"
+                idx=$((idx + 1))
+                sleep 0.25
+              done
+            ) </dev/null >/dev/null 2>&1 &
+            FRAME_REC_PID=$!
           fi
 
           echo "=== [4/7] Running AuraPodFullQaTest via adb am instrument on ${PROFILE} ==="
@@ -374,18 +383,35 @@ jobs:
             TEST_EXIT_CODE=1
           fi
 
-          echo "=== [5/7] Stopping MP4 recording cleanly with SIGINT ==="
-          timeout -k 5 15 adb shell "pkill -2 screenrecord 2>/dev/null || killall -2 screenrecord 2>/dev/null || true" || true
-          kill -2 "${RECORD_PID}" 2>/dev/null || true
-          sleep 4
-          if kill -0 "${RECORD_PID}" 2>/dev/null; then
-            kill -9 "${RECORD_PID}" 2>/dev/null || true
+          echo "=== [5/7] Finalizing playable H.264 MP4 video (mode=${REC_MODE}) ==="
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
           fi
-          wait "${RECORD_PID}" 2>/dev/null || true
+          FINAL_MP4="${OUT_DIR}/aurapod_qa_${PROFILE}.mp4"
+          if [ "${REC_MODE}" = "emu" ]; then
+            timeout -k 5 15 adb emu screenrecord stop || true
+            sleep 3
+            if [ -s "${RAW_WEBM}" ]; then
+              ffmpeg -y -i "${RAW_WEBM}" \
+                -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p \
+                -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
+                -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
+              rm -f "${RAW_WEBM}"
+            fi
+          else
+            kill "${FRAME_REC_PID:-0}" 2>/dev/null || true
+            wait "${FRAME_REC_PID:-0}" 2>/dev/null || true
+            if ls "${FRAMES_DIR}"/frame_*.png >/dev/null 2>&1; then
+              ffmpeg -y -framerate 4 -pattern_type glob -i "${FRAMES_DIR}/frame_*.png" \
+                -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p \
+                -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
+                -movflags +faststart "${FINAL_MP4}" > "${OUT_DIR}/ffmpeg.log" 2>&1 || true
+            fi
+            rm -rf "${FRAMES_DIR}"
+          fi
 
-          echo "=== [6/7] Pulling finalized MP4 video & full-resolution PNG screenshots ==="
-          timeout -k 5 30 adb pull "${REMOTE_MP4}" "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" || true
-          MP4_SUMMARY="$(python3 - "${OUT_DIR}/aurapod_qa_${PROFILE}.mp4" <<'PY'
+          echo "=== [6/7] Verifying finalized MP4 video & pulling full-resolution PNG screenshots ==="
+          MP4_SUMMARY="$(python3 - "${FINAL_MP4}" <<'PY'
           import pathlib, sys
           mp4 = pathlib.Path(sys.argv[1])
           if not mp4.exists():
