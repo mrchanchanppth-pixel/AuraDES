@@ -255,7 +255,7 @@ jobs:
               "hw.lcd.density": density,
               "skin.dynamic": "yes",
               "hw.gpu.enabled": "yes",
-              "hw.gpu.mode": "swiftshader_indirect",
+              "hw.gpu.mode": "swangle_indirect",
           }
 
           lines = cfg_path.read_text(encoding="utf-8").splitlines()
@@ -513,10 +513,11 @@ jobs:
           if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
             echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}, instr_cmd_exit=${INSTR_CMD_EXIT}) ==="
             ADB_STATE="$(adb devices 2>&1 | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g')"
+            EMU_VER="$("${ANDROID_SDK_ROOT:-$ANDROID_HOME}/emulator/emulator" -version 2>/dev/null | head -n 1 || true)"
             LIVE_TAIL="$(grep -v 'beginning of' "${OUT_DIR}/qa_live.log" 2>/dev/null | tail -n 12 | tr '\n' ' | ' | cut -c1-900)"
             INSTR_TAIL="$(grep -E '(AssertionError|Exception|FAILURES|shortMsg|stack=|Error)' "${OUT_DIR}/instrument_qa.log" 2>/dev/null | head -n 6 | tr '\n' ' | ' | cut -c1-900)"
-            CRASH_TAIL="$(dmesg 2>/dev/null | grep -iE 'segfault|oom|killed|qemu|traps:' | tail -n 4 | tr '\n' ' | ' | cut -c1-500)"
-            echo "::error::[${PROFILE}] exit=${TEST_EXIT_CODE} instr=${INSTR_CMD_EXIT} | adb=${ADB_STATE}"
+            CRASH_TAIL="$(sudo dmesg 2>/dev/null | grep -iE 'segfault|oom|killed|qemu|traps:|libOpengl|swiftshader' | tail -n 4 | tr '\n' ' | ' | cut -c1-700)"
+            echo "::error::[${PROFILE}] exit=${TEST_EXIT_CODE} instr=${INSTR_CMD_EXIT} | emu=${EMU_VER} | adb=${ADB_STATE}"
             [ -n "${LIVE_TAIL}" ] && echo "::error::[${PROFILE} LIVE] ${LIVE_TAIL}"
             [ -n "${INSTR_TAIL}" ] && echo "::error::[${PROFILE} INSTR] ${INSTR_TAIL}"
             [ -n "${CRASH_TAIL}" ] && echo "::error::[${PROFILE} DMESG] ${CRASH_TAIL}"
@@ -562,7 +563,7 @@ jobs:
           disk-size: 4096M
           emulator-boot-timeout: 300
           disable-animations: false
-          emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           pre-emulator-launch-script: bash /tmp/configure_avd_display.sh
           script: bash /tmp/run_emulator_qa.sh
 

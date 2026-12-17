@@ -156,17 +156,20 @@ class AuraPodFullQaTest {
         }
 
         // 1. Disconnected Launch Verification
-        Log.i(TAG, "STEP 1: Verifying disconnected launch screen")
+        Log.i(TAG, "STEP 1a: Waiting for No Headphones Connected")
         val noHeadphonesTitle = QaScreenshotHelper.requireText(device, "No Headphones Connected", timeoutMs = 12_000L)
         QaScreenshotHelper.assertBoundsInsideScreen(device, noHeadphonesTitle, "No Headphones Connected")
+        Log.i(TAG, "STEP 1b: Found No Headphones Connected; checking Scanning for devices...")
         QaScreenshotHelper.requireText(device, "Scanning for devices...", timeoutMs = 5_000L)
 
         // Playfully tap the interactive 3D charging case stage above the disconnected title
+        Log.i(TAG, "STEP 1c: Tapping 3D charging case stage")
         val caseTapX = device.displayWidth / 2
         val caseTapY = (noHeadphonesTitle.visibleBounds.top - (110f * density())).roundToInt()
             .coerceAtLeast(120)
         device.click(caseTapX, caseTapY)
         SystemClock.sleep(1_250L)
+        Log.i(TAG, "STEP 1d: Taking 01_disconnected.png")
         QaScreenshotHelper.takeScreenshot(device, targetContext, "01_disconnected.png")
 
         // 2. Inject Mock Bluetooth Connected State ("Monster Aura Fit D02", 85% Battery, AAC HD)
