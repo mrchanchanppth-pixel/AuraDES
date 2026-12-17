@@ -254,7 +254,7 @@ jobs:
               "hw.lcd.density": density,
               "skin.dynamic": "yes",
               "hw.gpu.enabled": "yes",
-              "hw.gpu.mode": "swiftshader_indirect",
+              "hw.gpu.mode": "swiftshader",
           }
 
           lines = cfg_path.read_text(encoding="utf-8").splitlines()
@@ -337,7 +337,7 @@ jobs:
           timeout -k 5 15 adb logcat -c || true
 
           echo "=== [3/7] Starting host-side QEMU screen recording (20fps, max 180s) & live QA log stream ==="
-          adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
+          adb logcat -s AuraPodQA:I AuraPodQA-FHD:I AndroidRuntime:E DEBUG:F libc:F *:S </dev/null > "${OUT_DIR}/qa_live.log" 2>&1 &
           LOGCAT_PID=$!
 
           RAW_WEBM="${OUT_DIR}/aurapod_qa_${PROFILE}.webm"
@@ -425,7 +425,7 @@ jobs:
           )"
           echo "${MP4_SUMMARY}"
 
-          DEVICE_SHOTS_DIR="/sdcard/Android/data/com.aurades.app/files/aurapod_qa"
+          DEVICE_SHOTS_DIR="/storage/emulated/0/Android/data/com.aurades.app/files/aurapod_qa"
           timeout -k 5 30 adb pull "${DEVICE_SHOTS_DIR}/." "${SHOTS_DIR}/" || true
           PNG_COUNT="$(find "${SHOTS_DIR}" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
           echo "::notice::[${PROFILE}] ${MP4_SUMMARY} | PNGs=${PNG_COUNT} | test_exit=${TEST_EXIT_CODE}"
@@ -488,17 +488,17 @@ jobs:
           PY
 
           if [ "${TEST_EXIT_CODE}" -ne 0 ]; then
-            echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}) ==="
-            grep -E "(AssertionError|Exception|FAILURES|Expected UI text|Unable to scroll|Element '|INSTRUMENTATION_STATUS: stack=)" "${OUT_DIR}/instrument_qa.log" | head -n 10 | while IFS= read -r line; do
-              echo "::error::[${PROFILE}] ${line}"
+            echo "=== Failure Diagnostics (${PROFILE}, exit=${TEST_EXIT_CODE}, instr_cmd_exit=${INSTR_CMD_EXIT}) ==="
+            echo "::error::[${PROFILE}] instr_cmd_exit=${INSTR_CMD_EXIT} | adb_devices=$(adb devices 2>&1 | tr '\n' ' ')"
+            grep -v "^[[:space:]]*$" "${OUT_DIR}/instrument_qa.log" | tail -n 15 | while IFS= read -r line; do
+              echo "::error::[${PROFILE} instr] ${line}"
             done
-            tail -n 12 "${OUT_DIR}/qa_live.log" | while IFS= read -r line; do
+            tail -n 10 "${OUT_DIR}/qa_live.log" | while IFS= read -r line; do
               echo "::error::[${PROFILE} live] ${line}"
             done
-            dmesg 2>/dev/null | grep -iE "oom|killed|qemu|out of memory" | tail -n 6 | while IFS= read -r line; do
+            dmesg 2>/dev/null | grep -iE "oom|killed|qemu|out of memory" | tail -n 4 | while IFS= read -r line; do
               echo "::error::[${PROFILE} dmesg] ${line}"
             done
-            adb devices || true
             free -h || true
           fi
 
@@ -541,7 +541,7 @@ jobs:
           disk-size: 4096M
           emulator-boot-timeout: 300
           disable-animations: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none
           pre-emulator-launch-script: bash /tmp/configure_avd_display.sh
           script: bash /tmp/run_emulator_qa.sh
 
