@@ -80,6 +80,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development checks, pull request guid
 - Continue adding regression coverage for session recovery, mode changes, and audio-device reports.
 - Improve diagnostics and contributor guidance as device compatibility findings are collected.
 
-## License status
+## License
 
-No license has been selected or approved for AuraPod Pro's first-party source. Until the owner makes that choice and adds a license, do not assume permission to reuse or redistribute this project. GitHub's [licensing guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository) explains the effect of publishing a repository without a license. Third-party libraries and the YAMNet model remain subject to their respective terms.
+AuraPod Pro's original project source is licensed under the [Apache License 2.0](LICENSE). Third-party libraries and the YAMNet model remain subject to their respective terms.
