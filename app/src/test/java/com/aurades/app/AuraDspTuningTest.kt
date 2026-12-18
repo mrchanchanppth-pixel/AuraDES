@@ -112,7 +112,7 @@ class AuraDspTuningTest {
 
         // Controlled low end, a clear low-mid cut, and a smooth +2 dB air lift.
         assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 32f) <= -0.5f)
-        assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 250f) <= -2.0f)
+        assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 250f) in -2.1f..-1.8f)
         assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 350f) <= -1.2f)
         assertEquals(2.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_12000_HZ], 0.05f)
         assertTrue(spatial.preEqGainsDb[AuraDspTuning.BAND_58_HZ] <= 0.5f)

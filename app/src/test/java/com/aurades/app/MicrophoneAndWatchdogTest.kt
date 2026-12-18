@@ -376,7 +376,7 @@ class MicrophoneAndWatchdogTest {
         assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, false, true))
         assertTrue(AuraAudioEngine.shouldEngageGlobalFallback(true, true, true, false))
 
-        // Map Sub-Bass 3D 12-band Studio Subwoofer curve onto a typical 5-band Android OEM Equalizer
+        // Map the retuned Monster Aura Fit D02 Sub-Bass 3D curve onto a typical 5-band Android OEM Equalizer.
         val subBass3dProfile = AuraDspTuning.resolveProfile(
             soundMode = SoundMode.SUB_BASS_3D,
             subBassPercent = 85,
@@ -389,11 +389,11 @@ class MicrophoneAndWatchdogTest {
         val band2600Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 2600f)
         val band12000Hz = AuraDspTuning.interpolateGainDbAtFrequency(subBass3dProfile.preEqGainsDb, 12000f)
 
-        assertTrue("60 Hz fallback band should preserve deep Studio Subwoofer hit ($band60Hz)", band60Hz > 5.5f)
-        assertTrue("240 Hz fallback band should preserve clarity pocket scoop ($band240Hz)", band240Hz <= -2.7f)
-        assertTrue("1.2 kHz fallback band should preserve natural vocal warmth ($band1200Hz)", band1200Hz in 0.6f..1.0f)
-        assertTrue("2.6 kHz fallback band should preserve forward vocal presence ($band2600Hz)", band2600Hz >= 2.2f)
-        assertTrue("12 kHz fallback band should preserve airy detail ($band12000Hz)", band12000Hz >= 2.0f)
+        assertTrue("60 Hz fallback band should preserve tight sub-bass impact ($band60Hz)", band60Hz in 4.5f..5.1f)
+        assertTrue("240 Hz fallback band should preserve the low-mid clarity cut ($band240Hz)", band240Hz <= -2.9f)
+        assertTrue("1.2 kHz fallback band should keep vocals natural ($band1200Hz)", band1200Hz in 0.45f..0.55f)
+        assertTrue("2.6 kHz fallback band should keep vocal presence clear ($band2600Hz)", band2600Hz in 1.7f..1.9f)
+        assertTrue("12 kHz fallback band should retain smooth air without excess lift ($band12000Hz)", band12000Hz in 1.4f..1.6f)
 
         // Millibel conversion clamps cleanly to hardware bounds
         assertEquals(740.toShort(), AuraDspTuning.gainDbToMillibels(7.4f, (-1500).toShort(), 1500.toShort()))
