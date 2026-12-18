@@ -1,21 +1,43 @@
+# IDE state
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+.idea/
+.vscode/
+.fleet/
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+Thumbs.db
+
+# Gradle and Android build output
+.gradle/
+**/build/
+/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Machine-local configuration and secrets
 local.properties
-app/build
+*.local.properties
+.env
+.env.*
+!.env.example
+secrets.properties
+**/secrets.properties
+keystore.properties
+signing.properties
+
+# Signing keys and generated packages
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 *.apk
 *.aab
+
+# Temporary files and downloaded model (fetched by Gradle/CI when needed)
+*.log
+*.tmp
+*.temp
 app/src/main/assets/models/yamnet.tflite

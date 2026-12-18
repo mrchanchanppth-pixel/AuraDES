@@ -1,142 +1,85 @@
 # AuraPod Pro
 
-<p align="center">
-  <strong>Native Apple iOS-Style Companion App & Real-Time Hardware DSP Engine for Monster Aura fit D02</strong>
-</p>
+[![Latest release](https://img.shields.io/github/v/release/mrchanchanppth-pixel/AuraDES?label=Latest%20APK)](https://github.com/mrchanchanppth-pixel/AuraDES/releases/latest)
+[![APK workflow](https://img.shields.io/github/actions/workflow/status/mrchanchanppth-pixel/AuraDES/build_apk.yml?branch=main&label=APK%20build)](https://github.com/mrchanchanppth-pixel/AuraDES/actions/workflows/build_apk.yml)
+[![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white)](#compatibility-and-hardware-notes)
 
-<p align="center">
-  <a href="https://github.com/mrchanchanppth-pixel/AuraDES/releases/latest">
-    <img src="https://img.shields.io/github/v/release/mrchanchanppth-pixel/AuraDES?label=Download%20Latest%20APK&color=0A84FF&style=for-the-badge" alt="Latest Release" />
-  </a>
-  <a href="https://github.com/mrchanchanppth-pixel/AuraDES/actions/workflows/build_apk.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/mrchanchanppth-pixel/AuraDES/build_apk.yml?branch=main&label=CI%20Build&style=for-the-badge" alt="CI Build" />
-  </a>
-  <img src="https://img.shields.io/badge/Android-12%20%E2%80%93%2015-30D158?style=for-the-badge" alt="Android 12-15" />
-  <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-Hardware%20DSP-1C1C1E?style=for-the-badge" alt="Kotlin Jetpack Compose" />
-</p>
+AuraPod Pro is an Android companion app for Monster Aura Fit D02 earbuds. It combines Bluetooth device information, audio controls, sound profiles, microphone utilities, and diagnostics in a Kotlin and Jetpack Compose app.
 
----
+## Features
 
-## Overview & Key Features
+- **Four sound modes:** Natural with manual sub-bass, width, and vocal controls; 3D Spatial; AI Adaptive; and Sub-Bass 3D.
+- **Session-based audio processing:** 12-band pre-EQ, three-band multiband compression, output limiting, and optional Android Virtualizer processing where the device exposes a usable audio session.
+- **AI Adaptive:** offline YAMNet scene classification through LiteRT when the model and audio capture are available, with a heuristic FFT fallback.
+- **Bluetooth tools:** connection and codec status for supported devices, plus a distance-assisted microphone selector for supported call routes.
+- **Utilities:** safe-volume controls, sleep timer, focus sounds, stereo balance, speaker-cleaning tone, diagnostics, and release updates.
+- **English and Khmer interface.**
 
-**AuraPod Pro** (`com.aurades.app`) is a lightweight, zero-latency Android companion app engineered specifically for **Monster Aura fit D02** wireless earbuds. It combines a native Apple iOS Dark Frosted Glassmorphism experience with a real-time Android `DynamicsProcessing` multi-stage hardware DSP engine and intelligent Discord/gaming microphone management.
+## Architecture
 
-### Visual Experience (Native iOS 1:1 OLED Design)
-- **Frosted Dark Glassmorphism:** Translucent layered dark-frost cards (`#2C2C2E` → `#161618`) with `1dp` specular rim highlights, `0.5dp` translucent dividers, and a subtle ambient OLED backdrop.
-- **Interactive 3D Orbiting Dual-Earbud Showcase:** Angled Monster Aura fit D02 earbuds with continuous zero-gravity levitation, a fluid 1.2-second **3D orbital swirl** on Sound Mode transitions, and live stereo frequency wave ribbons flowing between Left and Right.
-- **Milky Frosted-Glass 4-Tab Sound Mode Slider & Native Capsule Sliders:** Spring-animated translucent frosted indicator pill (`Natural | 3D Spatial | AI Adaptive | Sub-Bass 3D`), clean circular-thumb Apple capsule sliders, smart preset locking for studio modes, and a sleek ~1s animated launch splash screen.
-- **Bilingual Interface:** Instant runtime language switching between **English** and **ភាសាខ្មែរ (Khmer)** with zero restart required.
-
-### Real-Time AI Smart Audio DSP Engine
-Powered by an Android 15 AIDL-safe multi-stage **`PreEQ (12-Band) → Multi-Band Compressor (3-Band) → Output Limiter`** pipeline. Mode and slider changes update attached sessions in place, with smoothed parameter ramps rather than effect recreation:
-- **`Natural`:** Mild low-fatigue reference contour with transparent MBC and peak protection, while retaining manual `Sub-Bass`, `3D Surround Width`, and `Vocal Clarity` controls.
-- **`3D Spatial`:** Controlled `40–80 Hz` low end, a measured `125–250 Hz` mud cut, natural `1–4 kHz` presence, smooth air through `6–12 kHz`, and a moderate Virtualizer setting to reduce hollow or harsh widening.
-- **`AI Adaptive`:** Offline YAMNet analyzes complete time-adjacent waveform windows; when capture is incomplete or restricted, a smoothed FFT scene classifier remains available. Scene changes use EMA, hysteresis, and a 500 ms DSP ramp.
-- **`Sub-Bass 3D`:** Tight `38–90 Hz` impact (`+4.5 dB @ 38 Hz`, `+5 dB @ 58 Hz`, `+2.5 dB @ 90 Hz`), a `-3 dB @ 240 Hz` clarity cut, forward vocals, quicker low-band compression, `-7 dB` input headroom, and an output ceiling at or below `-1 dB`.
-
-### Smart Distance Auto-Switch Microphone (Discord / Gaming Calls)
-- Solves muffled Bluetooth HFP microphone audio on **Discord, Messenger, Telegram, and mobile games**:
-  - **`Auto (Distance)`:** Monitors Bluetooth RSSI with hysteresis (`>= -65 dBm` Near Phone, `<= -70 dBm` confirmed over `1.5s` Away). Near your phone (`< 1.5 m`), call audio stays in your earbuds while voice input uses your phone's crisp built-in bottom microphone; walking away (`> 2 m`) seamlessly hands voice capture to the earbud mic without dropping the call.
-  - **`Phone Mic` / `Earbud Mic`:** Manual lock options with a live status pill (`Near Phone • Phone Mic Active` / `Away • Earbud Mic Active`) inside **Microphone Boost**.
-  - Strictly protects AAC Stereo A2DP music playback whenever no voice call is active, plus includes real-time low-latency **Sidetone** monitoring (`Normal`, `Clear Voice`, `Outdoor ENC`) with automatic A2DP restoration.
-
-### Utilities, Care & Diagnostics
-- **Connection-Gated Foreground Service:** Persistent DSP & status notification activate strictly when Bluetooth is ON and **Monster Aura fit D02** is connected — never processing phone speakers.
-- **Safe Volume Limiter:** Strict `floor()` volume ceiling enforcement (`70%–100%`) across hardware buttons and earbud touch controls.
-- **Sleep Timer:** Foreground countdown service (`15m`, `30m`, `45m`, `1h`) that cleanly pauses Spotify, YouTube, and active media at `00:00`.
-- **Background Focus Sounds + Custom Upload:** Warm, hiss-free procedural ambient soundscapes (`Soft Rain`, `Deep Brown Noise`, `Ocean Waves`, `Night Breeze`) plus persistent custom audio file import (`MP3`, `WAV`, `M4A`, `OGG`, `FLAC`).
-- **Audio Balance & 165 Hz Speaker Cleaner:** Real per-channel Left/Right Stereo Balance plus a 15-second click-free 165 Hz acoustic moisture/dust ejection pulse.
-- **Audio Engine Diagnostics & Built-In OTA Updater:** Full-screen health inspector + 50-line live diagnostic terminal and HTTPS-verified GitHub Releases in-app updater.
-
----
-
-## Hardware & System Compatibility
-
-| Component | Supported Specification |
-| --- | --- |
-| **Target Earbuds** | **Monster Aura fit D02** (13 mm dynamic driver, 32 Ω, Bluetooth TWS) |
-| **Android OS** | **Android 12 – Android 15** (minSdk 31, target hardware: **Vivo Y21d / Funtouch OS 15**) |
-| **DSP Architecture** | `DynamicsProcessing` strictly `12 Pre-EQ + 3 MBC = 15` bands (`<= 16` for Android 15 AIDL stability) |
-| **Package ID** | `com.aurades.app` |
-
----
-
-## Download & Installation
-
-### 1. Download the Latest Signed APK (Recommended)
-👉 **[Download Latest AuraPod Pro APK (GitHub Releases)](https://github.com/mrchanchanppth-pixel/AuraDES/releases/latest)**
-
-*(Alternative: download the latest CI build artifact directly from [GitHub Actions → AuraPod Pro Auto Release](https://github.com/mrchanchanppth-pixel/AuraDES/actions/workflows/build_apk.yml).)*
-
-### 2. Install on Android
-1. Download `AuraPodPro-v1.0.x.apk` to your Android phone.
-2. Tap the downloaded APK file.
-3. If prompted, tap **Settings → Allow from this source** (*Install unknown apps*), then tap **Install**.
-4. Future releases will automatically notify you inside the app via **Software Update** (or manually under **App Settings → Check for Updates**).
-
----
-
-## One-Time Setup & Usage Guide
-
-### Step 1: Complete the First-Launch Permission Gate
-On first launch, AuraPod Pro verifies three real Android OS permissions before unlocking:
-1. **Nearby Devices (Bluetooth)** — Detects `Monster Aura fit D02`, live battery %, and active audio codec.
-2. **Live Status Notification** — Shows the active Sound Mode notification only while earbuds are connected.
-3. **Unrestricted Background Audio** — Prevents Android 15 / Funtouch OS battery savers from stopping DSP when the screen turns off.
-
-Tap **Allow & Enable** to step through each native Android dialog, then tap **Continue to AuraPod**.
-
-### Step 2: Optional 1-Time ADB `DUMP` Grant (Recommended on Vivo / Oppo Android 15)
-Many Android 15 OEMs (including **Vivo Funtouch OS 15**) block third-party audio effects on Global Output Mix `session=0` (`Error: -3`). Granting the standard `DUMP` permission once via USB lets AuraPod Pro discover and attach hardware DSP directly to **YouTube, TikTok, Spotify, Telegram, Chrome, and games** (the same method used by Wavelet & Poweramp Equalizer):
-
-1. Enable **Developer Options** and **USB Debugging** on your phone and connect it to a PC with ADB.
-2. Run this single command:
-   ```bash
-   adb shell pm grant com.aurades.app android.permission.DUMP
-   ```
-3. Open **AuraPod Pro → ⚙️ App Settings → Audio Engine Diagnostics** and confirm **`DUMP Session Discovery: Granted (Active)`**. This grant persists across app updates and device reboots.
-
-### Step 3: Daily Usage Recommendations
-- **Sound Modes:**
-  - Use **`Natural`** for uncolored reference audio or custom manual tuning of Sub-Bass, 3D Surround Width, and Vocal Clarity.
-  - Use **`3D Spatial`** for wide concerts, movies, and spatial FPS gaming footsteps.
-  - Use **`AI Adaptive`** for everyday mixed listening (podcasts, voice chat, YouTube, and music).
-  - Use **`Sub-Bass 3D`** for deep, velvety chest-thump bass with crystal-clear vocals.
-- **Crystal-Clear Discord & Gaming Calls:**
-  1. Open **Microphone Boost** inside AuraPod Pro.
-  2. Under **Smart Distance Mic**, select **`Auto (Distance)`** (or **`Phone Mic`** if you sit at your desk/gaming setup).
-  3. Inside **Discord → Voice & Video**, enable **Krisp Noise Suppression** — Discord now receives crisp, full-bandwidth audio from your phone's bottom mic while game & teammate audio stays in your Monster Aura fit D02 earbuds.
-- **Focus Sounds:** Open **Background Focus Sounds** to play warm offline ambient textures or tap **Add Audio File** to import and loop your own `MP3`/`WAV`/`M4A`/`OGG`/`FLAC` tracks.
-
----
-
-## Quick Troubleshooting & FAQ
-
-- **DSP stops when the screen turns off on Vivo / Funtouch OS 15:**
-  Verify **Unrestricted** battery usage is enabled for AuraPod Pro under *Android Settings → Apps → AuraPod Pro → Battery*, and keep **Background Service** enabled in App Settings.
-- **YouTube / TikTok aren't affected while Spotify works:**
-  Your device blocks Global Session `0` (`Error: -3`). Run the 1-time ADB command in **Step 2** above and confirm active player sessions appear in **App Settings → Audio Engine Diagnostics**.
-- **Battery percentage shows `"Connected"` without a `%` number:**
-  AuraPod Pro never fakes battery numbers; some Android builds broadcast Bluetooth battery updates only after the first media or HFP handshake. Re-seating the earbuds or toggling Bluetooth usually populates the live percentage.
-- **How do I test my microphone without degrading music playback?**
-  Toggle **Sidetone** inside **Microphone Boost** (`RECORD_AUDIO` is requested only on demand). Turning Sidetone off or leaving the screen immediately tears down capture and restores AAC Stereo A2DP.
-
----
-
-## Building From Source & Automated Releases
-
-Requires **JDK 17** and Android SDK (`compileSdk = 35`, `minSdk = 31`).
-
-```bash
-./gradlew testDebugUnitTest assembleDebug assembleRelease
+```mermaid
+flowchart LR
+  UI[Compose screens] --> VM[AuraPodViewModel]
+  VM --> Prefs[PreferencesRepository]
+  VM --> Service[AuraAudioService]
+  Bluetooth[BluetoothDeviceMonitor] --> VM
+  Service --> Engine[AuraAudioEngine]
+  Engine --> Tuning[AuraDspTuning]
+  Engine --> AndroidFX[Android DynamicsProcessing and Virtualizer]
+  Analyzer[AiAdaptiveSpectrumAnalyzer] --> Classifier[YAMNet or FFT fallback]
+  Classifier --> Engine
 ```
 
-### Automated GitHub Releases (`.github/workflows/build_apk.yml`)
-Every push to `main`, `v*` version tag, or manual workflow dispatch automatically:
-1. Runs all JVM unit tests (`./gradlew testDebugUnitTest`).
-2. Verifies the debug build (`./gradlew assembleDebug`).
-3. Builds the hardened, R8-obfuscated, signed release APK (`./gradlew assembleRelease`).
-4. Uploads the APK workflow artifact and publishes/updates the **Latest GitHub Release** (`AuraPodPro-v1.0.<run_number>.apk`) with clean user-facing release notes for the in-app OTA updater.
+Compose screens and `AuraPodViewModel` handle the app interface and user state. `PreferencesRepository` persists settings. `AuraAudioService` manages the connection-gated foreground service; `AuraAudioEngine` discovers and manages audio-effect sessions using profiles from `AuraDspTuning`. `AiAdaptiveSpectrumAnalyzer` feeds scene estimates into that engine. Separate services handle sleep timer and focus audio behavior.
 
-Production release signing uses 4 repository secrets under **Settings → Secrets and variables → Actions**:
-`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
+## Compatibility and hardware notes
+
+| Item | Current configuration |
+| --- | --- |
+| Minimum Android version | Android 12 (API 31) |
+| Compile / target SDK | 35 / 35 |
+| Release native ABI | `arm64-v8a` |
+| Primary target | Monster Aura Fit D02 earbuds |
+| Application ID | `com.aurades.app` |
+
+Audio effects depend on Android's audio-session APIs and the device's audio route. OEM firmware can block or limit session discovery, global-output processing, Virtualizer support, Bluetooth codec reporting, or background services. As a result, the same mode may behave differently across phones, Android versions, players, and call routes. The app does not bypass Android or OEM safe-volume policies.
+
+AI classification requires audio capture access to be available to the analyzer. The YAMNet model is fetched by the build when absent and is not stored in Git; if it is unavailable or capture is restricted, the app can use the heuristic fallback. Microphone routing and distance estimates also depend on Android permissions, Bluetooth route behavior, and radio conditions.
+
+Use **Audio Engine Diagnostics** to see which sessions and effects the current device exposes. Treat optional developer-assisted session discovery as device-specific setup, not a requirement for every phone.
+
+## Download and install
+
+1. Open [the latest GitHub Release](https://github.com/mrchanchanppth-pixel/AuraDES/releases/latest) and download the `AuraPodPro-*.apk` asset.
+2. Open the APK on your Android device and allow installation from that source if Android prompts you.
+3. Launch AuraPod Pro, grant the requested Bluetooth and notification permissions, and connect the supported earbuds.
+
+The app's update screen also checks the official GitHub Releases API. Only install APKs from the repository's Releases page.
+
+## Build and CI
+
+For development, use JDK 17 and Android SDK platform 35. The Gradle wrapper is included.
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows, use `gradlew.bat` instead of `./gradlew`. Release builds are arm64-only and minified with R8.
+
+The **AuraPod Pro Auto Release** workflow runs on pushes to `main`, `v*` tags, and manual dispatch. It runs JVM unit tests, builds the debug APK, builds the hardened release APK, uploads a 90-day workflow artifact, and creates or updates the GitHub `latest` Release. Therefore, a documentation-only push to `main` also triggers the existing APK release workflow. Production signing uses the repository's existing GitHub Actions secrets; keep their values and all keystore material out of commits and issue reports.
+
+The separate **Multi-Screen Emulator QA** workflow covers compact phone, Vivo Y21d-sized, and tablet layouts. It can be dispatched manually; pushes that change its workflow or `app/src/androidTest/` also trigger it.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development checks, pull request guidance, and audio/device reporting details. Use the issue forms for [bugs](https://github.com/mrchanchanppth-pixel/AuraDES/issues/new?template=bug_report.yml), [features](https://github.com/mrchanchanppth-pixel/AuraDES/issues/new?template=feature_request.yml), or [audio and device reports](https://github.com/mrchanchanppth-pixel/AuraDES/issues/new?template=audio_device_report.yml).
+
+## Roadmap
+
+- Expand real-device coverage across Android OEMs, Bluetooth routes, and supported earbuds.
+- Continue adding regression coverage for session recovery, mode changes, and audio-device reports.
+- Improve diagnostics and contributor guidance as device compatibility findings are collected.
+
+## License status
+
+No license has been selected or approved for AuraPod Pro's first-party source. Until the owner makes that choice and adds a license, do not assume permission to reuse or redistribute this project. GitHub's [licensing guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository) explains the effect of publishing a repository without a license. Third-party libraries and the YAMNet model remain subject to their respective terms.

@@ -1,0 +1,40 @@
+name: Bug report
+description: Report an app, connection, or utility problem.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Share only information needed to reproduce the issue. Redact account details, device identifiers, and private media from logs or screenshots.
+  - type: input
+    id: app_version
+    attributes:
+      label: AuraPod Pro version
+      placeholder: "For example, 1.0.55"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone model and Android version
+      placeholder: "For example, Vivo Y21d, Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the actions and settings needed to observe the issue.
+      placeholder: "1. Connect the earbuds…"
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics (optional)
+      description: Include a short redacted excerpt, not a full unreviewed log.

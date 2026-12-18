@@ -1,0 +1,50 @@
+name: Audio or device report
+description: Report sound, Bluetooth routing, DSP, or microphone behavior on a device.
+title: "[Audio/device]: "
+body:
+  - type: markdown
+    attributes:
+      value: Do not upload private recordings. Redact Bluetooth addresses, account names, and other personal information from diagnostics.
+  - type: input
+    id: app_version
+    attributes:
+      label: AuraPod Pro version
+      placeholder: "For example, 1.0.55"
+    validations:
+      required: true
+  - type: input
+    id: phone_android
+    attributes:
+      label: Phone model, Android version, and OEM software version
+      placeholder: "For example, Vivo Y21d, Android 15, Funtouch OS 15"
+    validations:
+      required: true
+  - type: input
+    id: earbuds
+    attributes:
+      label: Earbuds, audio route, and codec (if known)
+      placeholder: "For example, Monster Aura Fit D02, Bluetooth media, AAC"
+    validations:
+      required: true
+  - type: input
+    id: player
+    attributes:
+      label: Audio source or calling app
+      placeholder: "For example, Spotify, YouTube, or Discord"
+  - type: input
+    id: mode
+    attributes:
+      label: Selected sound mode and relevant settings
+      placeholder: "For example, 3D Spatial"
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual audio behavior
+      description: Include when it happens, whether it is repeatable, and any relevant route changes.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics (optional)
+      description: Share only the lines relevant to the report. Remove addresses, account details, and private media.
