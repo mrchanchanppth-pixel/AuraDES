@@ -210,8 +210,8 @@ class MicrophoneAndWatchdogTest {
             )
         )
 
-        // Missing DynamicsProcessing -> must reattach
-        assertTrue(
+        // A Virtualizer-only holder is a valid limited fallback and must not glitch-loop.
+        assertFalse(
             AuraAudioEngine.needsWatchdogReattach(
                 dpExists = false,
                 dpEnabled = false,
@@ -219,6 +219,19 @@ class MicrophoneAndWatchdogTest {
                 virtualizerExpected = true,
                 virtualizerExists = true,
                 virtualizerEnabled = true
+            )
+        )
+
+        // If the only available Virtualizer is expected but loses enable/control, heal it once the retry window permits.
+        assertTrue(
+            AuraAudioEngine.needsWatchdogReattach(
+                dpExists = false,
+                dpEnabled = false,
+                dpHasControl = false,
+                virtualizerExpected = true,
+                virtualizerExists = true,
+                virtualizerEnabled = false,
+                virtualizerHasControl = true
             )
         )
 
@@ -233,6 +246,9 @@ class MicrophoneAndWatchdogTest {
                 virtualizerEnabled = true
             )
         )
+
+        assertFalse(AuraAudioEngine.shouldRetrySession(nowElapsedMs = 14_999L, retryAfterElapsedMs = 15_000L))
+        assertTrue(AuraAudioEngine.shouldRetrySession(nowElapsedMs = 15_000L, retryAfterElapsedMs = 15_000L))
 
         // OS silently revoked DynamicsProcessing control -> must reattach
         assertTrue(
@@ -272,7 +288,7 @@ class MicrophoneAndWatchdogTest {
             )
         )
 
-        // Healthy Global Mix fallback mode (Equalizer + BassBoost + Virtualizer, dpExists = false) -> no reattach
+        // Healthy Global Mix fallback mode (Equalizer + Virtualizer; BassBoost remains disabled) -> no reattach
         assertFalse(
             AuraAudioEngine.needsWatchdogReattach(
                 dpExists = false,
@@ -334,6 +350,13 @@ class MicrophoneAndWatchdogTest {
         assertTrue(registry.contains(0))
         assertTrue(registry.contains(77))
         assertEquals(2, registry.size())
+    }
+
+    @Test
+    fun primaryPlayerSessionChoice_isStableAcrossRegistryIterationOrder() {
+        assertEquals(42, AuraAudioEngine.selectPrimaryPlayerSessionId(listOf(77, 0, 42)))
+        assertEquals(42, AuraAudioEngine.selectPrimaryPlayerSessionId(listOf(42, 77, 0)))
+        assertNull(AuraAudioEngine.selectPrimaryPlayerSessionId(listOf(0, -1)))
     }
 
     @Test

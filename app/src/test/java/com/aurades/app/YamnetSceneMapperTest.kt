@@ -4,7 +4,9 @@ import com.aurades.app.audio.AiAudioScene
 import com.aurades.app.audio.SceneProbabilities
 import com.aurades.app.audio.YamnetSceneMapper
 import com.aurades.app.audio.YamnetSceneSmoother
+import com.aurades.app.audio.YamnetWaveformWindowAssembler
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -146,5 +148,26 @@ class YamnetSceneMapperTest {
         val bassFallback = YamnetSceneMapper.classifySpectrumToSceneProbabilities(bassFft, 22_050)
         assertNotNull(bassFallback)
         assertEquals(AiAudioScene.BASS_HIGH_ENERGY, bassFallback!!.dominantScene())
+    }
+
+    @Test
+    fun waveformAssembler_trimsOverlapAndResetsOnCaptureGap() {
+        val assembler = YamnetWaveformWindowAssembler(windowSamples = 640, targetSampleRateHz = 16_000)
+        val frame = FloatArray(371) { 0.5f }
+        val frameDurationNs = 23_220_000L // 1024 samples at 44.1 kHz
+
+        assertFalse(assembler.appendFrame(frame, frameDurationNs, timestampNs = 1_000_000_000L))
+        assertTrue(assembler.appendFrame(frame, frameDurationNs, timestampNs = 1_020_000_000L))
+        val complete = assembler.windowOrNull()
+        assertNotNull(complete)
+        assertEquals(640, complete!!.size)
+        assertTrue(complete.all { it == 0.5f })
+
+        // A 160 ms polling gap cannot be concatenated as if the waveform were continuous.
+        val postGapFrame = FloatArray(371) { -0.5f }
+        assertFalse(assembler.appendFrame(postGapFrame, frameDurationNs, timestampNs = 1_180_000_000L))
+        assertNull(assembler.windowOrNull())
+        assertTrue(assembler.appendFrame(postGapFrame, frameDurationNs, timestampNs = 1_200_000_000L))
+        assertTrue(assembler.windowOrNull()!!.all { it == -0.5f })
     }
 }

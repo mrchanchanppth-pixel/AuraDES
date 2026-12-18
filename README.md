@@ -28,11 +28,11 @@
 - **Bilingual Interface:** Instant runtime language switching between **English** and **ភាសាខ្មែរ (Khmer)** with zero restart required.
 
 ### Real-Time AI Smart Audio DSP Engine
-Powered by an Android 15 AIDL-safe multi-stage **`PreEQ (10-Band) → Multi-Band Compressor (3-Band) → Soft-Knee Limiter`** pipeline with **zero-click in-place band updates** (never tearing down live media sessions):
-- **`Natural`:** Pure flat `0.0 dB` reference with transparent unity MBC and Limiter off (auto-engaging soft peak protection only if manual sub-bass is pushed to extreme levels), unlocking all manual tuning sliders (`Sub-Bass`, `3D Surround Width`, `Vocal Clarity`).
-- **`3D Spatial` (Holographic AirPods Pro+ Stage):** Surgical anti-mud trim (`250 Hz -2.5 dB`), expansive presence & air (`2k–16k Hz`), and gentle mastering MBC so music, movies, and gaming footsteps sound crisp and spacious.
-- **`AI Adaptive` (Real-Time Content-Aware Clarity):** Lightweight damped FFT spectral energy analyzer smoothly morphing (~400 ms zero-pump transitions) between **Speech / Gaming Focus** and **Music / Media Richness**, with automatic fallback to a calibrated adaptive curve on restricted Android 15 sessions.
-- **`Sub-Bass 3D` (Velvety Subwoofer Punch + Anti-Mud Protection):** Deep chest-thump low end (`31 Hz +10 dB`, `62 Hz +9 dB`), velvety low-band MBC, deep `-4.5 dB @ 250 Hz` anti-mud scoop, crisp vocal separation, and a `-2.5 dB` soft-knee Limiter for zero distortion on the 13 mm dynamic driver.
+Powered by an Android 15 AIDL-safe multi-stage **`PreEQ (12-Band) → Multi-Band Compressor (3-Band) → Output Limiter`** pipeline. Mode and slider changes update attached sessions in place, with smoothed parameter ramps rather than effect recreation:
+- **`Natural`:** Mild low-fatigue reference contour with transparent MBC and peak protection, while retaining manual `Sub-Bass`, `3D Surround Width`, and `Vocal Clarity` controls.
+- **`3D Spatial`:** Controlled `40–80 Hz` low end, a measured `125–250 Hz` mud cut, natural `1–4 kHz` presence, smooth air through `6–12 kHz`, and a moderate Virtualizer setting to reduce hollow or harsh widening.
+- **`AI Adaptive`:** Offline YAMNet analyzes complete time-adjacent waveform windows; when capture is incomplete or restricted, a smoothed FFT scene classifier remains available. Scene changes use EMA, hysteresis, and a 500 ms DSP ramp.
+- **`Sub-Bass 3D`:** Tight `38–90 Hz` impact (`+4.5 dB @ 38 Hz`, `+5 dB @ 58 Hz`, `+2.5 dB @ 90 Hz`), a `-3 dB @ 240 Hz` clarity cut, forward vocals, quicker low-band compression, `-7 dB` input headroom, and an output ceiling at or below `-1 dB`.
 
 ### Smart Distance Auto-Switch Microphone (Discord / Gaming Calls)
 - Solves muffled Bluetooth HFP microphone audio on **Discord, Messenger, Telegram, and mobile games**:
@@ -55,8 +55,8 @@ Powered by an Android 15 AIDL-safe multi-stage **`PreEQ (10-Band) → Multi-Band
 | Component | Supported Specification |
 | --- | --- |
 | **Target Earbuds** | **Monster Aura fit D02** (13 mm dynamic driver, 32 Ω, Bluetooth TWS) |
-| **Android OS** | **Android 12 – Android 15** (minSdk 28, verified on **Vivo Y21d / Funtouch OS 15**) |
-| **DSP Architecture** | `DynamicsProcessing` strictly `10 Pre-EQ + 3 MBC = 13` bands (`<= 16` for Android 15 AIDL stability) |
+| **Android OS** | **Android 12 – Android 15** (minSdk 31, target hardware: **Vivo Y21d / Funtouch OS 15**) |
+| **DSP Architecture** | `DynamicsProcessing` strictly `12 Pre-EQ + 3 MBC = 15` bands (`<= 16` for Android 15 AIDL stability) |
 | **Package ID** | `com.aurades.app` |
 
 ---
@@ -125,7 +125,7 @@ Many Android 15 OEMs (including **Vivo Funtouch OS 15**) block third-party audio
 
 ## Building From Source & Automated Releases
 
-Requires **JDK 17** and Android SDK (`compileSdk = 34`, `minSdk = 28`).
+Requires **JDK 17** and Android SDK (`compileSdk = 35`, `minSdk = 31`).
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug assembleRelease

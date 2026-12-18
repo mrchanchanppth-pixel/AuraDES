@@ -106,15 +106,17 @@ class AuraDspTuningTest {
 
         assertEquals(SoundMode.SPATIAL_3D, spatial.soundMode)
         assertEquals(-2.0f, spatial.inputGainDb, 0.01f)
-        assertTrue("3D Spatial Virtualizer must be 850..950", spatial.virtualizerStrength in 850..950)
+        assertEquals(700, spatial.virtualizerStrength)
         assertFalse(spatial.reverbEnabled)
         assertEquals(0.toShort(), spatial.legacyBassBoostStrength)
 
-        // Crisp airy sparkle (+3.5 dB @ 12 kHz) and clean lower-mid anti-mud (-2.5 dB @ 250 Hz, -2.0 dB @ 350 Hz)
+        // Controlled low end, a clear low-mid cut, and a smooth +2 dB air lift.
         assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 32f) <= -0.5f)
         assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 250f) <= -2.0f)
-        assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 350f) <= -1.7f)
-        assertEquals(3.5f, spatial.preEqGainsDb[AuraDspTuning.BAND_12000_HZ], 0.05f)
+        assertTrue(AuraDspTuning.interpolateGainDbAtFrequency(spatial.preEqGainsDb, 350f) <= -1.2f)
+        assertEquals(2.0f, spatial.preEqGainsDb[AuraDspTuning.BAND_12000_HZ], 0.05f)
+        assertTrue(spatial.preEqGainsDb[AuraDspTuning.BAND_58_HZ] <= 0.5f)
+        assertTrue(spatial.preEqGainsDb[AuraDspTuning.BAND_2600_HZ] in 1.0f..1.6f)
         assertEquals(1.4f, spatial.mbcBands[0].ratio, 0.01f)
         assertEquals(-1.2f, spatial.limiter.thresholdDb, 0.01f)
         assertEquals(-0.8f, spatial.limiter.ceilingDb, 0.01f)
@@ -130,40 +132,46 @@ class AuraDspTuningTest {
         )
 
         assertEquals(SoundMode.SUB_BASS_3D, subBass.soundMode)
-        assertTrue("Sub-Bass 3D inputGain must be <= -5.5 dB", subBass.inputGainDb <= -5.5f)
-        assertEquals(-6.0f, subBass.inputGainDb, 0.01f)
+        assertTrue("Sub-Bass 3D inputGain must preserve conservative headroom", subBass.inputGainDb <= -7.0f)
+        assertEquals(-7.0f, subBass.inputGainDb, 0.01f)
         assertEquals("Sub-Bass 3D must keep Virtualizer strictly 0 (dead-center punch)", 0, subBass.virtualizerStrength)
         assertFalse("Sub-Bass 3D must be completely dry (Reverb OFF)", subBass.reverbEnabled)
         assertEquals("Legacy BassBoost must stay strictly 0", 0.toShort(), subBass.legacyBassBoostStrength)
         assertEquals(0.toShort(), AuraDspTuning.calculateFallbackBassBoostStrength(subBass))
 
-        // Exact 12-band Studio Subwoofer curve
+        // Exact 12-band tight sub-bass curve with restrained maximum boost.
         val expected = floatArrayOf(
-            -2.0f, 5.2f, 6.2f, 3.5f, 0.5f, -2.8f, -0.8f, 0.8f, 2.4f, 1.6f, -0.8f, 2.2f
+            -2.5f, 4.5f, 5.0f, 2.5f, 0.0f, -3.0f, -0.8f, 0.5f, 1.8f, 1.2f, -0.5f, 1.5f
         )
         for (i in expected.indices) {
             assertEquals("Sub-Bass 3D band $i mismatch", expected[i], subBass.preEqGainsDb[i], 0.01f)
         }
+        assertTrue("Sub-Bass 3D must cap EQ boosts at +5 dB", subBass.preEqGainsDb.maxOrNull()!! <= 5.0f)
 
-        // Sub-bass peak (+6.2 dB @ 58 Hz) sits >= 7 dB (9.0 dB) above 240 Hz cut (-2.8 dB) with forward 2.6 kHz vocals
+        // Sub-bass stays clearly separated from the 240 Hz clarity cut while vocals remain present.
         val subPeakDb = maxOf(
             subBass.preEqGainsDb[AuraDspTuning.BAND_38_HZ],
             subBass.preEqGainsDb[AuraDspTuning.BAND_58_HZ]
         )
         val mudCut240Db = subBass.preEqGainsDb[AuraDspTuning.BAND_240_HZ]
         assertTrue("Sub-bass peak must sit >= 7 dB above 240 Hz cut", subPeakDb - mudCut240Db >= 7.0f)
-        assertTrue("2.6 kHz vocals must be crisp and forward", subBass.preEqGainsDb[AuraDspTuning.BAND_2600_HZ] >= 2.0f)
+        assertTrue("2.6 kHz vocals must be crisp and forward", subBass.preEqGainsDb[AuraDspTuning.BAND_2600_HZ] >= 1.5f)
 
-        // Tight Studio Subwoofer MBC (Low 20-130 Hz: -4 dB, 2:1, knee 6 dB, attack 28 ms, release 85 ms)
+        // Tight Studio Subwoofer MBC (Low 20-130 Hz: -5 dB, 2:1, knee 6 dB, attack 20 ms, release 70 ms)
         val lowMbc = subBass.mbcBands[0]
         val midMbc = subBass.mbcBands[1]
         val highMbc = subBass.mbcBands[2]
         assertEquals(130f, lowMbc.cutoffFrequencyHz, 0.01f)
-        assertEquals(-4.0f, lowMbc.thresholdDb, 0.01f)
+        assertEquals(-5.0f, lowMbc.thresholdDb, 0.01f)
         assertEquals(2.0f, lowMbc.ratio, 0.01f)
         assertEquals(6.0f, lowMbc.kneeWidthDb, 0.01f)
-        assertEquals(28.0f, lowMbc.attackTimeMs, 0.01f)
-        assertEquals(85.0f, lowMbc.releaseTimeMs, 0.01f)
+        assertEquals(20.0f, lowMbc.attackTimeMs, 0.01f)
+        assertEquals(70.0f, lowMbc.releaseTimeMs, 0.01f)
+        assertEquals(0.5f, lowMbc.postGainDb, 0.01f)
+        assertTrue(
+            "Sub-Bass peak plus low-band post gain must retain pre-limiter headroom",
+            subBass.inputGainDb + subBass.preEqGainsDb[AuraDspTuning.BAND_58_HZ] + lowMbc.postGainDb <= -1.0f
+        )
         assertEquals(4000f, midMbc.cutoffFrequencyHz, 0.01f)
         assertEquals(1.3f, midMbc.ratio, 0.01f)
         assertEquals(20.0f, midMbc.attackTimeMs, 0.01f)
@@ -204,9 +212,9 @@ class AuraDspTuningTest {
         }
 
         // Unmistakable sonic separation across non-AI modes
-        assertTrue("3D Spatial must have much wider Virtualizer than Natural", spatial.virtualizerStrength - natural.virtualizerStrength >= 850)
-        assertTrue("3D Spatial 12 kHz air must clearly exceed Natural", spatial.preEqGainsDb[AuraDspTuning.BAND_12000_HZ] - natural.preEqGainsDb[AuraDspTuning.BAND_12000_HZ] >= 2.0f)
-        assertTrue("Sub-Bass 3D 58 Hz must hit >= 5 dB harder than Natural", subBass.preEqGainsDb[AuraDspTuning.BAND_58_HZ] - natural.preEqGainsDb[AuraDspTuning.BAND_58_HZ] >= 5.0f)
+        assertTrue("3D Spatial must have a clearly wider Virtualizer than Natural", spatial.virtualizerStrength - natural.virtualizerStrength >= 650)
+        assertTrue("3D Spatial 12 kHz air must exceed Natural without harsh overboost", spatial.preEqGainsDb[AuraDspTuning.BAND_12000_HZ] - natural.preEqGainsDb[AuraDspTuning.BAND_12000_HZ] >= 0.9f)
+        assertTrue("Sub-Bass 3D 58 Hz must hit >= 4 dB harder than Natural", subBass.preEqGainsDb[AuraDspTuning.BAND_58_HZ] - natural.preEqGainsDb[AuraDspTuning.BAND_58_HZ] >= 4.0f)
         assertTrue("Sub-Bass 3D 58 Hz must hit >= 5 dB harder than 3D Spatial", subBass.preEqGainsDb[AuraDspTuning.BAND_58_HZ] - spatial.preEqGainsDb[AuraDspTuning.BAND_58_HZ] >= 5.0f)
 
         // Verify all 4 YAMNet AI Adaptive scenes are mutually distinct
@@ -249,6 +257,13 @@ class AuraDspTuningTest {
             mid.preEqGainsDb[AuraDspTuning.BAND_58_HZ],
             0.01f
         )
+        val quarter = AuraDspTuning.interpolateProfile(natural, subBass, 0.25f)
+        val easedQuarter = AuraDspTuning.smoothStepFraction(0.25f)
+        assertEquals(
+            natural.inputGainDb + (subBass.inputGainDb - natural.inputGainDb) * easedQuarter,
+            quarter.inputGainDb,
+            0.01f
+        )
 
         // Stereo balance combines orthogonally with mode headroom inputGainDb
         val (centerL, centerR) = AuraDspTuning.computePerChannelInputGainDb(-6.0f, 0f)
@@ -262,6 +277,11 @@ class AuraDspTuningTest {
         val (balL, balR) = UtilityHelpers.calculateStereoBalanceGainsDb(-0.5f)
         assertEquals(0f, balL, 0.01f)
         assertTrue(abs((panR - panL) - (balR - balL)) < 0.01f)
+
+        assertEquals(0f, AuraDspTuning.smoothStepFraction(0f), 0.001f)
+        assertEquals(0.5f, AuraDspTuning.smoothStepFraction(0.5f), 0.001f)
+        assertEquals(1f, AuraDspTuning.smoothStepFraction(1f), 0.001f)
+        assertEquals(120L, AuraDspTuning.PARAMETER_RAMP_DURATION_MS)
     }
 
     @Test

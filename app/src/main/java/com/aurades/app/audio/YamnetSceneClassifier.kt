@@ -311,6 +311,82 @@ object YamnetSceneMapper {
 }
 
 /**
+ * Builds a chronological YAMNet window from overlapping Visualizer waveform snapshots.
+ * Snapshots are trimmed to newly elapsed samples; short missing intervals are zero-filled and a
+ * gap longer than two snapshot durations resets the window instead of time-compressing old audio.
+ */
+class YamnetWaveformWindowAssembler(
+    private val windowSamples: Int = YamnetSceneMapper.YAMNET_WINDOW_SAMPLES,
+    private val targetSampleRateHz: Int = YamnetSceneMapper.YAMNET_SAMPLE_RATE_HZ
+) {
+    private val ring = FloatArray(windowSamples.coerceAtLeast(1))
+    private var writePosition = 0
+    private var filledSamples = 0
+    private var lastFrameTimestampNs: Long? = null
+
+    @Synchronized
+    fun appendFrame(
+        frame: FloatArray,
+        frameDurationNs: Long,
+        timestampNs: Long
+    ): Boolean {
+        if (frame.isEmpty() || frameDurationNs <= 0L) {
+            reset()
+            return false
+        }
+
+        val previousTimestamp = lastFrameTimestampNs
+        var missingSamples = 0
+        val newSampleCount = if (previousTimestamp == null) {
+            frame.size
+        } else {
+            val elapsedNs = timestampNs - previousTimestamp
+            if (elapsedNs <= 0L || elapsedNs > frameDurationNs * 2L) {
+                reset()
+                frame.size
+            } else {
+                val elapsedSamples = ((elapsedNs.toDouble() * targetSampleRateHz) / 1_000_000_000.0)
+                    .roundToInt()
+                    .coerceAtLeast(1)
+                if (elapsedSamples > frame.size) {
+                    missingSamples = elapsedSamples - frame.size
+                    frame.size
+                } else {
+                    elapsedSamples
+                }
+            }
+        }
+
+        repeat(missingSamples) {
+            ring[writePosition] = 0f
+            writePosition = (writePosition + 1) % ring.size
+            if (filledSamples < ring.size) filledSamples++
+        }
+        val firstNewSample = frame.size - newSampleCount
+        for (index in firstNewSample until frame.size) {
+            ring[writePosition] = frame[index].coerceIn(-1f, 1f)
+            writePosition = (writePosition + 1) % ring.size
+            if (filledSamples < ring.size) filledSamples++
+        }
+        lastFrameTimestampNs = timestampNs
+        return filledSamples == ring.size
+    }
+
+    @Synchronized
+    fun windowOrNull(): FloatArray? {
+        if (filledSamples < ring.size) return null
+        return FloatArray(ring.size) { offset -> ring[(writePosition + offset) % ring.size] }
+    }
+
+    @Synchronized
+    fun reset() {
+        writePosition = 0
+        filledSamples = 0
+        lastFrameTimestampNs = null
+    }
+}
+
+/**
  * Pure, JVM-testable anti-flicker Exponential Moving Average (EMA) + minimum hysteresis hold
  * controller preventing nervous scene flapping in `AI Adaptive` mode.
  */

@@ -184,10 +184,11 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "• Retuned all 4 Sound Modes (Natural, 3D Spatial, AI Adaptive, Sub-Bass 3D) specifically for Monster Aura Fit D02 with balanced perceived loudness"
-            echo "• Upgraded Sub-Bass 3D to a deep, tight, warm Studio Subwoofer signature (22 Hz subsonic guard, +6.2 dB @ 58 Hz, -2.8 dB clarity pocket, forward 2.6 kHz vocals, fast tight MBC, -6.0 dB headroom guard)"
-            echo "• Integrated Google's lightweight offline YAMNet model via LiteRT (arm64-v8a) into AI Adaptive with 4 audio-scene profiles, EMA + 3.5s hysteresis smoothing, and battery/DRM fallbacks"
-            echo "• Added click-free 220ms manual mode ramping and 500ms AI scene crossfades with legacy BassBoost strictly disabled"
+            echo "• Preserved all 4 sound modes and Natural manual controls while smoothing live tuning and balance changes"
+            echo "• Retuned 3D Spatial with controlled 40–80 Hz bass, a 125–250 Hz mud cut, natural presence, smoother air, and moderate Virtualizer width"
+            echo "• Retuned Sub-Bass 3D for tight impact (+4.5 dB @ 38 Hz, +5 dB @ 58 Hz, +2.5 dB @ 90 Hz), a -3 dB @ 240 Hz clarity cut, -7 dB input headroom, and a -1 dB output ceiling"
+            echo "• Kept AI Adaptive on offline YAMNet LiteRT with time-adjacent waveform windows, a safe FFT fallback, EMA + 3.5s hysteresis, and battery/DRM fallbacks"
+            echo "• Added 220ms mode ramps, 120ms tuning/balance ramps, 500ms AI scene crossfades, and bounded per-session effect recovery"
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then

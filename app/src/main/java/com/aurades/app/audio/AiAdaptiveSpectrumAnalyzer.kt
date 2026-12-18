@@ -92,7 +92,10 @@ object AiSpectrumClassifier {
  * Key safeguards:
  * - Never requests nagging runtime permissions during playback.
  * - Runs inference strictly on a dedicated low-priority background coroutine (never UI or audio thread).
- * - Analyzes ~1-second rolling windows throttled every `1.75 s` (`1.5-2.0 s`).
+ * - Samples short waveform snapshots every `20 ms` only while YAMNet is available, joining only
+ *   their non-overlapping, time-adjacent PCM. Gaps reset the YAMNet window and leave the safe FFT
+ *   scene fallback active. Without the model, capture remains throttled at `160 ms` for FFT only.
+ * - Runs YAMNet inference on complete ~1-second windows, throttled every `1.75 s` (`1.5-2.0 s`).
  * - Applies EMA (`alpha = 0.35`) + `3.5 s` hysteresis hold via [YamnetSceneSmoother] to prevent flapping.
  * - Automatically pauses inference when audio stops/idles, another mode is active, or screen is off with no playback.
  */
@@ -167,10 +170,10 @@ class AiAdaptiveSpectrumAnalyzer(
 
                 val waveformBuffer = ByteArray(captureSize)
                 val fftBuffer = ByteArray(captureSize)
-                val rollingWindow16k = FloatArray(YamnetSceneMapper.YAMNET_WINDOW_SAMPLES)
-                var rollingWritePos = 0
-                var filledSamples = 0
+                val waveformWindow = YamnetWaveformWindowAssembler()
                 var lastInferenceMs = 0L
+                var modelAvailabilityChecked = false
+                var modelAvailable = false
 
                 while (isActive) {
                     // Battery guard: pause capture & inference when audio is idle or screen is off with no playback
@@ -180,29 +183,37 @@ class AiAdaptiveSpectrumAnalyzer(
                         true
                     }
                     if (!playbackActive || (!isScreenInteractive && !playbackActive)) {
+                        waveformWindow.reset()
                         delay(IDLE_SLEEP_MS)
                         continue
                     }
 
-                    delay(CAPTURE_POLL_INTERVAL_MS)
+                    delay(if (modelAvailable) YAMNET_CAPTURE_POLL_INTERVAL_MS else FFT_CAPTURE_POLL_INTERVAL_MS)
                     val activeViz = synchronized(lock) { visualizer } ?: break
 
-                    val waveStatus = try {
-                        activeViz.getWaveForm(waveformBuffer)
-                    } catch (_: RuntimeException) {
-                        Visualizer.ERROR
-                    }
-
-                    if (waveStatus == Visualizer.SUCCESS) {
-                        val resampled = YamnetSceneMapper.resampleUnsigned8BitPcmTo16kHz(
-                            waveformBytes = waveformBuffer,
-                            sourceSampleRateHz = sampleRateHz
-                        )
-                        for (sample in resampled) {
-                            rollingWindow16k[rollingWritePos] = sample
-                            rollingWritePos = (rollingWritePos + 1) % rollingWindow16k.size
-                            if (filledSamples < rollingWindow16k.size) filledSamples++
+                    if (modelAvailable) {
+                        val waveStatus = try {
+                            activeViz.getWaveForm(waveformBuffer)
+                        } catch (_: RuntimeException) {
+                            Visualizer.ERROR
                         }
+                        if (waveStatus == Visualizer.SUCCESS) {
+                            val resampled = YamnetSceneMapper.resampleUnsigned8BitPcmTo16kHz(
+                                waveformBytes = waveformBuffer,
+                                sourceSampleRateHz = sampleRateHz
+                            )
+                            val frameDurationNs =
+                                (waveformBuffer.size.toDouble() * 1_000_000_000.0 / sampleRateHz).toLong()
+                            waveformWindow.appendFrame(
+                                frame = resampled,
+                                frameDurationNs = frameDurationNs,
+                                timestampNs = SystemClock.elapsedRealtimeNanos()
+                            )
+                        } else {
+                            waveformWindow.reset()
+                        }
+                    } else {
+                        waveformWindow.reset()
                     }
 
                     val nowMs = SystemClock.elapsedRealtime()
@@ -213,8 +224,12 @@ class AiAdaptiveSpectrumAnalyzer(
 
                     // 1. Primary path: Offline Google YAMNet LiteRT inference on ~1s 16 kHz rolling window
                     var probs: SceneProbabilities? = null
-                    if (filledSamples >= MIN_SAMPLES_FOR_YAMNET && yamnetRunner.isModelAvailable()) {
-                        val orderedWindow = linearizeRingBuffer(rollingWindow16k, rollingWritePos)
+                    if (!modelAvailabilityChecked) {
+                        modelAvailable = yamnetRunner.isModelAvailable()
+                        modelAvailabilityChecked = true
+                    }
+                    val orderedWindow = if (modelAvailable) waveformWindow.windowOrNull() else null
+                    if (orderedWindow != null) {
                         if (hasAudibleRms(orderedWindow)) {
                             val scores521 = yamnetRunner.classify(orderedWindow)
                             if (scores521 != null) {
@@ -341,16 +356,6 @@ class AiAdaptiveSpectrumAnalyzer(
         }
     }
 
-    private fun linearizeRingBuffer(ring: FloatArray, writePos: Int): FloatArray {
-        val out = FloatArray(ring.size)
-        val tailLen = ring.size - writePos
-        System.arraycopy(ring, writePos, out, 0, tailLen)
-        if (writePos > 0) {
-            System.arraycopy(ring, 0, out, tailLen, writePos)
-        }
-        return out
-    }
-
     private fun hasAudibleRms(samples: FloatArray): Boolean {
         var sumSq = 0.0
         val step = 4
@@ -374,10 +379,10 @@ class AiAdaptiveSpectrumAnalyzer(
     )
 
     companion object {
-        private const val CAPTURE_POLL_INTERVAL_MS = 160L
+        private const val YAMNET_CAPTURE_POLL_INTERVAL_MS = 20L
+        private const val FFT_CAPTURE_POLL_INTERVAL_MS = 160L
         private const val INFERENCE_INTERVAL_MS = 1_750L // Throttled 1.5-2.0s rolling window inference
         private const val IDLE_SLEEP_MS = 650L
-        private const val MIN_SAMPLES_FOR_YAMNET = 4_000
         private const val SILENCE_RMS_SQ_THRESHOLD = 0.00012
     }
 }

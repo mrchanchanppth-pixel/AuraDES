@@ -116,12 +116,13 @@ object AuraDspTuning {
 
     // Smooth transition ramp durations
     const val MANUAL_MODE_RAMP_DURATION_MS = 220L
+    const val PARAMETER_RAMP_DURATION_MS = 120L
     const val AI_SCENE_RAMP_DURATION_MS = 500L
 
     // Calibrated headroom input gains per mode/scene
     const val NATURAL_INPUT_GAIN_DB = -1.5f
     const val SPATIAL_3D_INPUT_GAIN_DB = -2.0f
-    const val SUB_BASS_3D_INPUT_GAIN_DB = -6.0f
+    const val SUB_BASS_3D_INPUT_GAIN_DB = -7.0f
     const val AI_SPEECH_INPUT_GAIN_DB = -2.5f
     const val AI_BASS_INPUT_GAIN_DB = -4.5f
     const val AI_ACOUSTIC_INPUT_GAIN_DB = -2.0f
@@ -129,7 +130,7 @@ object AuraDspTuning {
 
     // Calibrated Virtualizer strengths (clamped to device max at runtime)
     const val NATURAL_VIRTUALIZER_STRENGTH = 0
-    const val SPATIAL_3D_VIRTUALIZER_STRENGTH = 900
+    const val SPATIAL_3D_VIRTUALIZER_STRENGTH = 700
     const val SUB_BASS_3D_VIRTUALIZER_STRENGTH = 0
     const val AI_SPEECH_VIRTUALIZER_STRENGTH = 0
     const val AI_BASS_VIRTUALIZER_STRENGTH = 150
@@ -267,7 +268,7 @@ object AuraDspTuning {
 
     /**
      * Sub-Bass 3D ("Studio Subwoofer") tight MBC:
-     * - Low (20-130 Hz): threshold -4.0 dB, ratio 2.0:1, knee 6 dB, attack 28 ms (punch snap), release 85 ms (zero boom tail)
+     * - Low (20-130 Hz): threshold -5.0 dB, ratio 2.0:1, knee 6 dB, attack 20 ms, release 70 ms
      * - Mid (130 Hz-4 kHz): ratio 1.3:1, attack 20 ms, release 120 ms (gentle pre-limiter loudness parity)
      * - High (>4 kHz): ratio 1.5:1, attack 10 ms, release 80 ms
      */
@@ -275,12 +276,12 @@ object AuraDspTuning {
         MbcBandSpec(
             enabled = true,
             cutoffFrequencyHz = 130f,
-            attackTimeMs = 28f,
-            releaseTimeMs = 85f,
+            attackTimeMs = 20f,
+            releaseTimeMs = 70f,
             ratio = 2.0f,
-            thresholdDb = -4.0f,
+            thresholdDb = -5.0f,
             kneeWidthDb = 6f,
-            postGainDb = 1.0f
+            postGainDb = 0.5f
         ),
         MbcBandSpec(
             enabled = true,
@@ -290,7 +291,7 @@ object AuraDspTuning {
             ratio = 1.3f,
             thresholdDb = -6.0f,
             kneeWidthDb = 6f,
-            postGainDb = 1.8f
+            postGainDb = 1.2f
         ),
         MbcBandSpec(
             enabled = true,
@@ -351,25 +352,25 @@ object AuraDspTuning {
     val SPATIAL_3D_EQ_GAINS_DB: FloatArray = sampleAnchorsOn12Bands(
         listOf(
             32f to -1.0f,
-            64f to 0.5f,
-            125f to -0.5f,
-            250f to -2.5f,
-            350f to -2.0f,
-            1000f to 0.0f,
-            3000f to 1.8f,
-            6000f to 1.0f,
-            12000f to 3.5f
+            64f to -0.2f,
+            125f to -1.5f,
+            250f to -2.0f,
+            350f to -1.5f,
+            1000f to 0.3f,
+            3000f to 1.4f,
+            6000f to 0.8f,
+            12000f to 2.0f
         )
     )
 
     /**
      * Sub-Bass 3D ("Studio Subwoofer") exact 12-band studio signature:
-     * 22 Hz (-2.0), 38 Hz (+5.2), 58 Hz (+6.2), 90 Hz (+3.5), 135 Hz (+0.5),
-     * 240 Hz (-2.8), 450 Hz (-0.8), 1.2 kHz (+0.8), 2.6 kHz (+2.4),
-     * 4.0 kHz (+1.6), 6.5 kHz (-0.8), 12.0 kHz (+2.2 dB).
+     * 22 Hz (-2.5), 38 Hz (+4.5), 58 Hz (+5.0), 90 Hz (+2.5), 135 Hz (0.0),
+     * 240 Hz (-3.0), 450 Hz (-0.8), 1.2 kHz (+0.5), 2.6 kHz (+1.8),
+     * 4.0 kHz (+1.2), 6.5 kHz (-0.5), 12.0 kHz (+1.5 dB).
      */
     val SUB_BASS_3D_EQ_GAINS_DB: FloatArray = floatArrayOf(
-        -2.0f, 5.2f, 6.2f, 3.5f, 0.5f, -2.8f, -0.8f, 0.8f, 2.4f, 1.6f, -0.8f, 2.2f
+        -2.5f, 4.5f, 5.0f, 2.5f, 0.0f, -3.0f, -0.8f, 0.5f, 1.8f, 1.2f, -0.5f, 1.5f
     )
 
     /** YAMNet Scene 1: Speech / Podcast / Call. */
@@ -662,7 +663,7 @@ object AuraDspTuning {
         val t = rawFraction.coerceIn(0f, 1f)
         if (t <= 0f) return from
         if (t >= 1f) return to
-        val e = t * t * (3f - 2f * t) // smoothstep
+        val e = smoothStepFraction(t)
 
         val gains = FloatArray(EQ_BAND_COUNT) { i ->
             val a = from.preEqGainsDb.getOrElse(i) { 0f }
@@ -731,6 +732,12 @@ object AuraDspTuning {
             normalizedBalance
         )
         return (profileInputGainDb + balLeftDb) to (profileInputGainDb + balRightDb)
+    }
+
+    /** Smoothstep easing shared by profile and stereo-balance ramps. */
+    fun smoothStepFraction(rawFraction: Float): Float {
+        val t = rawFraction.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     /**

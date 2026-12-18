@@ -48,7 +48,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Lightweight Foreground Service keeping AuraPod Pro's real-time 10-band DynamicsProcessing
+ * Lightweight Foreground Service keeping AuraPod Pro's real-time 12-band DynamicsProcessing
  * and Virtualizer DSP alive across Spotify, YouTube, TikTok, and browsers on memory-constrained
  * devices such as Vivo Y21d (Android 15 / Funtouch OS 15, 4 GB RAM).
  *
@@ -507,7 +507,7 @@ class AuraAudioService : Service() {
             "Audio DSP Engine",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps AuraPod Pro 10-band EQ, 3D Spatial, and AI Adaptive DSP active in the background."
+            description = "Keeps AuraPod Pro 12-band EQ, 3D Spatial, and AI Adaptive DSP active in the background."
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
